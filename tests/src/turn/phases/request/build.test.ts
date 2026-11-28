@@ -557,8 +557,8 @@ describe('memory in a reply turn', () => {
   });
 });
 
-/** The service world with a heartbeat of two days ago whose stored sentence is `ΧΘΕΣΙΝΟΣ-ΧΡΟΝΟΣ`. */
-function worldWithEarlierHeartbeat(): World {
+/** The service world with a heartbeat of two days ago whose stored sentence is `what`. */
+function worldWithEarlierHeartbeat(what = 'ΧΘΕΣΙΝΟΣ-ΧΡΟΝΟΣ'): World {
   const world = serviceWorld();
   const at = TURN_NOW - 48 * 60 * MIN;
   startRun(world.handle, {
@@ -572,7 +572,7 @@ function worldWithEarlierHeartbeat(): World {
     episodes: [
       {
         ...{ id: 'stretch:hb-old', kind: 'stretch', writer: 'stretch', holder_id: 'hb-old', place_id: null },
-        ...{ start_ms: at, last_ms: at + MIN, what: 'ΧΘΕΣΙΝΟΣ-ΧΡΟΝΟΣ' },
+        ...{ start_ms: at, last_ms: at + MIN, what },
         ...{ scope_kind: 'group', scope_iface: 'fake', scope_dm: null },
       },
     ],
@@ -601,6 +601,25 @@ describe("the earlier heartbeats in a turn's <my_day>", () => {
       const header = shippedLabels.myDay?.earlierHeader;
       assert.ok(typeof header === 'string' && day.startsWith(header), day);
       assert.ok(day.includes('ΧΘΕΣΙΝΟΣ-ΧΡΟΝΟΣ'), day);
+    } finally {
+      world.close();
+    }
+  });
+
+  test("an earlier heartbeat's sentence that names a line reaches the heartbeat with no raw line identity", async () => {
+    // Bug: the earlier heartbeats' lines skip the resolver of <my_day>, so the persona reads a stored `src:` identity.
+    const world = worldWithEarlierHeartbeat('ΧΘΕΣΙΝΟΣ-ΧΡΟΝΟΣ src:fake:m404:1');
+    try {
+      const run = await serviceTurn({
+        world,
+        wake: serviceWake('heartbeat'),
+        answers: ['<skip/>'],
+        chat: null,
+        context: EARLIER_DAY,
+      });
+      const day = innerTurnServiceBlockOf(run.requests[0] ?? '', 'my_day');
+      assert.ok(day.includes('ΧΘΕΣΙΝΟΣ-ΧΡΟΝΟΣ'), day);
+      assert.ok(!day.includes('src:fake:m404'), day);
     } finally {
       world.close();
     }
