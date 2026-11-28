@@ -13,6 +13,7 @@ import { projectRow } from './graph.ts';
 import { audienceOf, groupScope, scopeWhere } from './scope.ts';
 import { ensureAudience } from './rows.ts';
 import { CURRENT_SOURCE } from './source-current.ts';
+import { routeMessageSql } from './message-locator.ts';
 import { safeFileName } from '../../media/classify.ts';
 import { keptPathOf } from '../../media/kept-files.ts';
 import { mediaStamp } from './media-stems.ts';
@@ -1472,16 +1473,19 @@ function visibleUses(
     WHERE l.media_id = ? AND l.owner_kind = 'source' AND ${CURRENT_SOURCE} AND ${filter.sql}`;
   const uses = Number(db.prepare(`SELECT COUNT(*) AS n ${where}`).get(mediaId, ...filter.params)?.n ?? 0);
   if (uses === 0) return { uses: 0, messages: [] };
+  // A use names its line by the message id the line goes by in a search: the platform's from its message route, else
+  // its `native_id`, which for a line written through message families is a key of the core's own.
   const messages = db
     .prepare(
-      `SELECT s.id AS id, s.rowid AS row_id, s.native_id AS native_id, s.place_id AS place_id, s.occurred_at AS occurred_at
+      `SELECT s.id AS id, s.rowid AS row_id, COALESCE(${routeMessageSql('s')}, s.native_id) AS message_id,
+         s.place_id AS place_id, s.occurred_at AS occurred_at
        ${where} ORDER BY s.occurred_at DESC, s.rowid DESC LIMIT ${HIT_MESSAGES}`
     )
     .all(mediaId as string, ...filter.params)
     .map((row) => ({
       sourceId: String(row.id),
       rowid: Number(row.row_id),
-      messageId: String(row.native_id),
+      messageId: String(row.message_id),
       placeId: orNull(row.place_id),
       ts: Date.parse(String(row.occurred_at)),
     }));
