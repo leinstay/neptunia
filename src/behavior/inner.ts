@@ -227,6 +227,8 @@ export type InnerLife = {
   releaseStoredStop: () => boolean;
   status: () => InnerStatus;
   places: (options?: PlacesQuery) => PlacesPage;
+  /** Whether the wake of `id` is handled: it ran, slept or was dropped, and never queues again. */
+  wakeHandled: (id: string) => boolean;
   state: () => InnerState;
   facts: FactsApi;
   /** The clean stop's end of `core:alive` (recovery.ts#releaseAlive). */
@@ -413,6 +415,8 @@ export function createInnerLife(options: InnerLifeOptions): InnerLife {
     releaseStoredStop: () => releaseStoredStop(life),
     status: () => status(life),
     places: (options) => places(life, options),
+    // A handled wake id never queues again (knownWake), so its turn does not come a second time.
+    wakeHandled: (id: string) => Boolean(stateOf(life).handled[id]),
     state: () => stateOf(life),
     facts: factsApi,
     release: () => releaseAlive(life),

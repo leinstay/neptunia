@@ -305,6 +305,20 @@ function storedRefOf(row: Row, extra: Row, channelOfPlace: Reader['channelOfPlac
   };
 }
 
+/** The `messageId` of the route `extra` holds under `key` (`$messageLocator`, `$messageReply`), null for none. */
+function routedMessageId(extra: Row, key: string): string | null {
+  const route: unknown = extra[key];
+  const messageId: unknown = route && typeof route === 'object' ? (route as Row).messageId : null;
+  return locatorText(messageId) ? messageId : null;
+}
+
+/**
+ * A line's message id as its interface knows it, read as chat-lines.ts reads it: the platform's from its message
+ * route, else its `native_id`. A line written through message families keeps a key of the core's own in `native_id`,
+ * and an interface refuses that key as the message to reply to.
+ */
+const messageIdOf = (row: Row, extra: Row): unknown => routedMessageId(extra, '$messageLocator') ?? row.native_id;
+
 /** A name as a line shows it: one line, `-` when nothing is left. */
 const shownName = (name: string | null): string => (name ?? '').replace(/\s+/g, ' ').trim() || '-';
 
@@ -325,12 +339,13 @@ function messageOf(
   const self = written.kind === 'said';
   const author = authorOf(written.author_account);
   const name = self ? selfName : author.name;
-  const media = mediaMessageParts(mediaOf(String(row.id)), row.native_id);
+  const id = messageIdOf(row, extra);
+  const media = mediaMessageParts(mediaOf(String(row.id)), id);
   const ts = Date.parse(written.occurred_at as string);
   const recordedAt = Date.parse(row.recorded_at as string);
   const mentions = parseJson(row.mentions);
   return {
-    id: row.native_id,
+    id,
     ...(!self && author.nameKey !== null ? { nameKey: author.nameKey } : {}),
     stored: storedRefOf(row, extra, channelOfPlace),
     placeId: channelOf(row, extra, chatOf),
@@ -340,7 +355,8 @@ function messageOf(
     bot: false,
     content: str(row.text),
     ts,
-    replyToId: str(row.reply_to) || null,
+    // A line written through message families keeps the parent's key in `reply_to` and its platform id in the route.
+    replyToId: routedMessageId(extra, '$messageReply') ?? (str(row.reply_to) || null),
     mentionedAccountIds: Array.isArray(mentions) ? (mentions as Array<unknown>) : [],
     mentionedChannelIds: [],
     attachments: media.attachments,
@@ -1329,7 +1345,7 @@ export function search(
       return {
         id: row.id,
         rowid: row.rowid,
-        messageId: row.native_id,
+        messageId: messageIdOf(row, (parseJson(row.extra) ?? {}) as Row),
         placeId: row.place_id,
         ts: Date.parse(read.writtenOf(row).occurred_at as string),
         score: entry.score,
