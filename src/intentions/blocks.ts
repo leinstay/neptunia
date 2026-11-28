@@ -2,7 +2,8 @@
 // (src/behavior/prompt.js puts it in the per-turn tail right after `<errands>` and `<errand_result>`).
 // The active intentions first (`pending`, then `waiting` with the errand it awaits and the wait's
 // deadline), each with its due time (the next occurrence of a recurring one, with its `every`
-// period as they wrote it) -- or, for one with no due time and no wait (nothing will wake them for
+// period as they wrote it) and, outside the turn due for it, that a turn of its own comes then and in which place
+// (`labels.intentions.ownTurn`, `ownTurnNowhere`) -- or, for one with no due time and no wait (nothing will wake them for
 // it), the fact and its expiry (`labels.intentions.noDue`) -- and, after a wait ended, the
 // errand's outcome or the reason the wait ended; an attention (`attend`) with its place, the
 // people whose lines count and the day's wakes against their own bound (`labels.intentions.attend`,
@@ -16,7 +17,7 @@ import { fill, formatClock, formatDate } from '../format.ts';
 import { estimateTokens } from '../llm/tokens.ts';
 import { oneLine } from '../memory/clamp.ts';
 import { DAY_MS } from '../time.ts';
-import { DEFAULTS } from './model.ts';
+import { DEFAULTS, ownTurnPlaceOf } from './model.ts';
 import { isFiniteNumber, listOf, objOf } from '../tools/types.ts';
 import type { Untyped } from '../tools/types.ts';
 import type { Intention } from './types.ts';
@@ -34,6 +35,8 @@ type LineOptions = {
   unnamed: string;
   now: number | null;
   noticeMs: number;
+  /** Whether the turn is due for this intention (`due`): it is the intention's own turn. */
+  isDueHere: boolean;
 };
 
 /** `context.caps.intentions` when it is missing (config.json carries the same). */
@@ -51,13 +54,13 @@ function part(l: Untyped, key: string, values: Record<string, unknown>): string 
 
 /**
  * One active intention's line: its own, then its due time and recurrence (or, with neither a
- * due time, a wait nor an attention, the no-date part with its expiry), its attention, its wait,
- * its outcome or note, its destination, and its expiry when that is within `noticeMs` of `now`.
+ * due time, a wait nor an attention, the no-date part with its expiry), its own turn's place outside that turn, its
+ * attention, its wait, its outcome or note, its destination, and its expiry when that is within `noticeMs` of `now`.
  */
 function activeLine(
   record: Intention,
   l: Untyped,
-  { timezone, locale, channelNameOf, nameOf, handleOf, unknown, unnamed, now, noticeMs }: LineOptions
+  { timezone, locale, channelNameOf, nameOf, handleOf, unknown, unnamed, now, noticeMs, isDueHere }: LineOptions
 ): string {
   // A person by their handle, a place as the caller's namer gives it (the request's own naming of a place); the id only under labels with no word for one nobody names.
   const person = (id: string): string => (handleOf ? handleOf(id) : nameOf(id)) || unknown || id;
@@ -73,6 +76,13 @@ function activeLine(
   }
   if (typeof record.every?.period === 'string' && record.every.period)
     pieces.push(part(l, 'every', { period: record.every.period }));
+  // An open intention with a due time gets a wake of its own then (src/intentions/model.ts#dueList), in the place
+  // its turn runs in; a turn that wake is not for says so, and a place it names needs no destination beside it.
+  const ownPlace = isFiniteNumber(record.dueAt) && !isDueHere ? ownTurnPlaceOf(record).placeId : undefined;
+  let ownTurn = '';
+  if (ownPlace) ownTurn = part(l, 'ownTurn', { place: place(ownPlace) });
+  else if (ownPlace === null) ownTurn = part(l, 'ownTurnNowhere', {});
+  pieces.push(ownTurn);
   if (record.attend?.place) {
     const attend = record.attend;
     pieces.push(
@@ -94,7 +104,8 @@ function activeLine(
     pieces.push(part(l, 'outcome', { errand: record.outcome.errandId, state: record.outcome.state }));
   else if (record.note && typeof l.notes?.[record.note] === 'string')
     pieces.push(fill(l.notes[record.note], { errand: record.lastErrandId ?? '' }));
-  if (record.destination) pieces.push(part(l, 'destination', { channel: place(record.destination) }));
+  if (record.destination && !(ownTurn && record.destination === ownPlace))
+    pieces.push(part(l, 'destination', { channel: place(record.destination) }));
   if (!noDue && isFiniteNumber(record.expiresAt) && isFiniteNumber(now) && record.expiresAt - now <= noticeMs)
     pieces.push(part(l, 'expiresSoon', { when: when(record.expiresAt, timezone, locale) }));
   return pieces.filter(Boolean).join(' · ');
@@ -156,9 +167,10 @@ export function intentionsBlockText(
   const unknown = words(labels?.authors?.unknown);
   const unnamed = words(labels?.spatial?.unnamed);
   const options = { timezone, locale, channelNameOf, nameOf, handleOf, unknown, unnamed, now, noticeMs };
-  for (const record of list.filter((one) => due.includes(one.id))) take(activeLine(record, l, options));
+  for (const record of list.filter((one) => due.includes(one.id)))
+    take(activeLine(record, l, { ...options, isDueHere: true }));
   for (const record of list.filter((one) => !due.includes(one.id))) {
-    const text = activeLine(record, l, options);
+    const text = activeLine(record, l, { ...options, isDueHere: false });
     if (!fits(text)) break;
     take(text);
   }

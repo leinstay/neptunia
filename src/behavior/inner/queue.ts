@@ -15,10 +15,11 @@ import { DAY_MS } from '../../time.ts';
 import { errorCode, isFiniteNumber, isObj, listOf, objOf } from '../../tools/types.ts';
 import type { Obj } from '../../tools/types.ts';
 import { storedWakes } from '../wake.ts';
-import { addFactTo, asText, idOrNull } from './facts.ts';
+import { addFactTo, idOrNull } from './facts.ts';
 import { INNER_DEFAULTS, WAKE_KINDS, innerSettings } from './settings.ts';
 import { backendOf, loadQueue } from './wake-queue.ts';
 import { ifaceOfChat } from '../../interface/cli-chat.ts';
+import { ownTurnPlaceOf } from '../../intentions/model.ts';
 import type {
   Fact,
   FactInput,
@@ -156,19 +157,11 @@ export type DueIntention = {
   id: string;
   awaitingErrandId?: string | null;
   lastErrandId?: string | null;
-  provenance?: { scope?: unknown; placeId?: unknown } | null;
+  provenance?: { scope?: unknown; placeId?: string } | null;
   destination?: string | null;
   chainId?: string | null;
   every?: unknown;
 };
-
-/** Where an intention lands: its destination, else the chat it came from; and whether that is a private chat. */
-function targetOf(intention: DueIntention): { placeId: string | null; dmChat: boolean } {
-  const provenance = objOf(intention.provenance);
-  const dmChat = provenance.scope === 'dm';
-  const placeId = dmChat ? (provenance.placeId ?? null) : (intention.destination ?? provenance.placeId ?? null);
-  return { placeId: placeId ? asText(placeId) : null, dmChat };
-}
 
 /**
  * The wake of one entry of src/intentions/model.ts#dueList (`{ intention, reason, at }`): an `errand_deadline` for a
@@ -180,7 +173,7 @@ export function wakeOfDue({ intention, reason, at }: { intention: DueIntention; 
   const deadline = reason === 'wait-deadline';
   const kind = deadline ? 'errand_deadline' : 'intention_due';
   const errandId = deadline ? (intention.awaitingErrandId ?? intention.lastErrandId ?? null) : null;
-  const { placeId, dmChat } = targetOf(intention);
+  const { placeId, dmChat } = ownTurnPlaceOf(intention);
   return {
     id: deadline
       ? `inner.wake:errand_deadline:${intention.id}:${String(errandId)}`
