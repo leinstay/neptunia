@@ -328,6 +328,31 @@ test('a post near the purpose by meaning that holds its link as well is shown on
   assert.equal(second.split(post).length - 1, 1, second);
 });
 
+test("a line of the persona's in a notice reads a line identity its stored text holds as the request reads it", () => {
+  // Bug: a posted line stores the line it answered as an identity, and the notice, a link match among its finds,
+  // prints that identity raw.
+  const after = { answers: 0, answeredBy: [], lines: 0, direct: false, people: 0 };
+  const act: PastAct = {
+    kind: 'line',
+    id: 'l1',
+    score: 1,
+    at: TURN_NOW,
+    placeId: 'c1',
+    text: 'see https://example.org/a after src:fake:m77:1',
+    after,
+  };
+  const labels = { heartbeat: { notice: { line: '{text}', noAnswer: 'NA', dayQuiet: 'DQ' } } };
+  const text = noticeText([act], {
+    id: 'notice-1',
+    labels,
+    timezone: 'UTC',
+    placeName: (id) => id,
+    personName: () => null,
+    resolveRef: (given) => given.replaceAll('src:fake:m77:1', '#12'),
+  });
+  assert.ok(text.includes('see https://example.org/a after #12'), text);
+});
+
 /** The notice of one intention of `status` that no run carried, under labels that mark which wording was chosen. */
 function noRunNotice(status: string): string {
   const act: PastAct = { kind: 'intention', id: 'i1', score: 0.9, at: TURN_NOW, status, purpose: 'Π', runs: [] };

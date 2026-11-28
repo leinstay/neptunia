@@ -194,7 +194,7 @@ const word = (words: Obj, key: string): string => (typeof words[key] === 'string
 
 /**
  * How the notice names places, people and lines: a place as the request names it, a person by a handle it holds or not
- * at all, a line's identity in a stored purpose as the request reads it back (src/turn/request/refs.ts).
+ * at all, a line's identity in a stored purpose or line as the request reads it back (src/turn/request/refs.ts).
  */
 type Names = {
   placeName: (id: string) => string;
@@ -253,7 +253,7 @@ function actLine(act: NoticeAct, words: Obj, { timezone, names }: { timezone: st
     const said =
       act.text === null
         ? fill(word(words, 'linePrivate'), { date, place })
-        : fill(word(words, 'line'), { date, place, text: act.text });
+        : fill(word(words, 'line'), { date, place, text: names.resolveRef(act.text) });
     return `${said}; ${followText(act.after, words, names)}`;
   }
   const states = objOf(words.states);
