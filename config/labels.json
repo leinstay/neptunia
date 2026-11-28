@@ -662,6 +662,7 @@
           "target-ambiguous": "more than one place goes by that name",
           "channel-no-permission": "you may not write in that place",
           "unknown-message": "that message is not in the chat you were shown",
+          "unknown-number": "the purpose names {numbers}, and no line you were shown in this turn carries that number, so nothing was saved. Name the line by the number it carries, or say in words which line you mean",
           "message-deleted": "that message was deleted",
           "held-message": "your last message here goes out only when this turn ends, so there is nothing to act on yet",
           "not-own-message": "that message is not yours",
@@ -823,7 +824,8 @@
             "routes-exhausted": "every key and subscription it can run on is unavailable"
           },
           "minutes": {},
-          "window": {}
+          "window": {},
+          "numbers": {}
         }
       },
       "route": {

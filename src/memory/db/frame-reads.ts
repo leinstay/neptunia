@@ -48,8 +48,8 @@ import { LINE_AUTHOR_ACCOUNT, LINE_AUTHOR_KIND } from './source-current.ts';
 import type { PlaceLineNumbers } from './chat-lines.ts';
 
 /**
- * A stored chat line as a request reads it: its message id, the id of its source row, its place, epoch ms, the author's
- * platform id and stored name, its text and its media in position order. The message id is the platform's from the row's
+ * A stored chat line as a request reads it: its message id, the id of its source row and the revision it holds (1 when
+ * it names none), its place, epoch ms, the author's platform id and stored name, its text and its media in position order. The message id is the platform's from the row's
  * message route, else the row's `native_id`, else its source id. `platformId` says whether its interface takes that id
  * as an anchor (message-locator.ts#interfaceTakes): the route gave it, or `native_id` holds no uuid the core made.
  */
@@ -57,6 +57,7 @@ export type FrameLine = {
   id: string;
   platformId: boolean;
   sourceId: string;
+  revision: number;
   placeId: string;
   at: number;
   authorId: string | null;
@@ -145,6 +146,7 @@ const lineOf = (row: Row, media: ReadonlyArray<LineMediaItem> = []): FrameLine =
   id: messageIdOf(row),
   platformId: interfaceTakes(row.route_message, row.native_id),
   sourceId: String(row.id),
+  revision: Number.isInteger(row.revision) && Number(row.revision) > 0 ? Number(row.revision) : 1,
   placeId: text(row.place_id) ?? '',
   at: Date.parse(text(row.occurred_at) ?? ''),
   authorId: text(row.author_native),

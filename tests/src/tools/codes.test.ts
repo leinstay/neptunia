@@ -116,9 +116,10 @@ test('catalogue: every entry has a known status, a group and only the values the
     assert.ok(['skill', 'wake', 'internal', 'ok'].includes(entry.group), code);
     // `ability` and `why` are the values of `ability-unavailable`.
     // `minutes` and `window` are the values of `cooldown`: the minutes left and the window of the setting.
+    // `numbers` is the value of `unknown-number`: the numbers of a purpose that name no line, a new family of the set.
     assert.ok(
       entry.params.every((param) =>
-        ['status', 'what', 'feature', 'ability', 'why', 'minutes', 'window'].includes(param)
+        ['status', 'what', 'feature', 'ability', 'why', 'minutes', 'window', 'numbers'].includes(param)
       ),
       code
     );
@@ -129,7 +130,8 @@ test('catalogue: every entry has a known status, a group and only the values the
       .sort(),
     // `ability-unavailable` names the ability and why its role is down.
     // `cooldown` names the minutes left and the window of `tools.destructiveCooldownMinutes`.
-    ['ability-unavailable', 'cap', 'cooldown', 'http', 'not-configured', 'provider', 'timeout']
+    // `unknown-number` names the numbers of a purpose that name no line, so the persona sees which to write again.
+    ['ability-unavailable', 'cap', 'cooldown', 'http', 'not-configured', 'provider', 'timeout', 'unknown-number']
   );
 });
 

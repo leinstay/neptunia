@@ -161,6 +161,24 @@ function withPlaceNamed(args: Record<string, unknown>, refs: RequestRefs | null)
 
 /** The skills whose `text` is stored as a record of the persona: an intention made or changed. */
 const STORED_TEXT_SKILLS: ReadonlyArray<string> = ['intention.set', 'intention.update'];
+/**
+ * An `intention.set` whose purpose holds a `#n` that names no line of the turn: refused with those numbers (`{numbers}`),
+ * since storing the purpose would cut them (src/turn/handles.ts) and the intention would lose the line it meant. Null
+ * for any other call, the other stored texts keep the cut.
+ */
+function unnamedRefusal(resolved: Resolved, handles: Handles | null | undefined): Refusal | null {
+  const text = resolved.args?.text;
+  if (resolved.skill !== 'intention.set' || typeof text !== 'string' || !handles) return null;
+  const unnamed = handles.unnamed(text);
+  if (unnamed.length === 0) return null;
+  return {
+    ok: false,
+    code: CODE.UNKNOWN_NUMBER,
+    reason: 'purpose',
+    values: { numbers: unnamed.map((n) => `#${n}`).join(', ') },
+  };
+}
+
 /** How much sooner the errand's own wait ends than the call's timeout, so its answer, not the timeout's, comes back. */
 const ERRAND_WAIT_MARGIN_MS = 1000;
 
@@ -587,7 +605,7 @@ export function createSkillCalls(ctx: SkillCallsContext): SkillCalls {
     { channel, envelope, draft = null }: { channel: CallChannel; envelope: CallEnvelope; draft?: CallsDraft | null }
   ): ReturnType<typeof checkSkill> {
     const wakeKind = wakeOf(draft)?.kind;
-    const verdict = checkSkill({
+    const gate = checkSkill({
       skill: resolved.skill,
       args: resolved.args,
       principal: PERSONA,
@@ -608,6 +626,7 @@ export function createSkillCalls(ctx: SkillCallsContext): SkillCalls {
         ...(errands ? { tasks: { budget: (agent: unknown) => errands.budget({ agent }) } } : {}),
       },
     });
+    const verdict = gate.ok ? (unnamedRefusal(resolved, draft?.handles) ?? gate) : gate;
     if (!verdict.ok)
       log.info('skill: refused', {
         skill: resolved.skill,

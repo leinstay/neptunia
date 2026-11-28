@@ -65,7 +65,7 @@ The window starts at a line that moves in steps. With `n` the setting `context.c
 
 `<previous_think>` opens with `labels.previousThink.note`. A new turn's first request holds up to `context.previousThinks` thinks of the persona's earlier turns in this place, one by default, oldest first, each under `labels.previousThink.earlier` with `{ago}` its age. `select` of `createThinkStore` in `src/behavior/previous-think.ts` picks them from the turns of the last 30 minutes. A failed turn ends the list, and a think from a private chat never reaches a group place unless `context.memory.openPrivate` is `true` (default `false`). `previousThinkBody` in `src/turn/request/wake.ts` writes each think as inert text, with `<` and `>` as entities.
 
-A `#n` in the persona's words means a line of this request only. Their think in the journal and in the store that carries it to the next turn of its place, their posted line in the record, an intention's text and a skill action's arguments store it as the line's identity, `src:<iface>:<message id>:<revision>`, and a number that names no line is cut. The registry writes the identity from the interface, message id and revision each number was issued with, the columns of the line's source row, and keeps the source id of a line whose interface no row holds. `createHandles` in `src/turn/handles.ts` is the turn's one registry of numbers.
+A `#n` in the persona's words means a line of this request only. Their think in the journal and in the store that carries it to the next turn of its place, their posted line in the record, an intention's text and a skill action's arguments store it as the line's identity, `src:<iface>:<message id>:<revision>`, and a number that names no line is cut. The numbers of `<chat>`, of `<recall>`, of a `memory.search` and of a `conversation.read` all name lines, a read's at the revision it showed. An `intention.set` whose `text` holds a number that names no line saves nothing and answers `invalid` with `unknown-number`, whose `{numbers}` lists those numbers, so the persona can call again with the line's number or with words. Every other stored text keeps the cut. The registry writes the identity from the interface, message id and revision each number was issued with, the columns of the line's source row, and keeps the source id of a line whose interface no row holds. `createHandles` in `src/turn/handles.ts` is the turn's one registry of numbers.
 
 ### Authors and places
 
@@ -321,6 +321,7 @@ When a result's `values.reason` has wording in `tools.result.params.reason`, `re
 | `unknown-op` | invalid | - | `tools.result.reasons.unknown-op` |
 | `unknown-member` | invalid | - | `tools.result.reasons.unknown-member` |
 | `unknown-message` | invalid | - | `tools.result.reasons.unknown-message` |
+| `unknown-number` | invalid | {numbers} | `tools.result.reasons.unknown-number` |
 | `message-deleted` | invalid | - | `tools.result.reasons.message-deleted` |
 | `held-message` | invalid | - | `tools.result.reasons.held-message` |
 | `unknown-file` | invalid | - | `tools.result.reasons.unknown-file` |

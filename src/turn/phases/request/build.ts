@@ -33,6 +33,7 @@ import { whereaboutsOfFrame } from '../../request/spatial.ts';
 import type { PlaceLink } from '../../request/spatial.ts';
 import type { PhaseContext, PhaseParams } from '../context.ts';
 import type { Prepared } from '../request.ts';
+import { targetOfLine } from '../../handles.ts';
 import type { Handles } from '../../handles.ts';
 import { shuffled } from '../../../behavior/random.ts';
 import { drawFragments } from '../../../behavior/seeds.ts';
@@ -218,13 +219,11 @@ function registerHandles(
     const pulledPlace = request.pulledIds.get(messageId);
     const kind = pulledPlace ? 'pulled' : line?.replyParent === true ? 'parent' : 'chat';
     const revision = typeof line?.revision === 'number' && line.revision > 0 ? line.revision : 1;
-    handles.take(n, kind, {
-      sourceId: messageSourceId(iface, messageId, revision, line?.self === true ? 'said' : 'seen'),
-      iface,
-      placeId: pulledPlace ?? placeId,
-      messageId,
-      revision,
-    });
+    handles.take(
+      n,
+      kind,
+      targetOfLine({ iface, placeId: pulledPlace ?? placeId, messageId, revision, self: line?.self === true })
+    );
   }
 }
 

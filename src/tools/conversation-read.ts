@@ -291,6 +291,7 @@ export async function recordMessages(
     return {
       id: line.messageId,
       placeId: idText(chatId),
+      revision,
       authorId: by,
       authorName: name || '-',
       self,
@@ -412,6 +413,21 @@ function keptLegend(
   return legend ? [legend] : [];
 }
 
+/**
+ * The line a read printed as a stored text names it, its interface and the revision it showed (1 when it names none), so
+ * a `#n` of it in the persona's stored words keeps the line; nothing without the interface of the read's place.
+ */
+function readOf(iface: unknown, message: unknown): Pick<SearchRef, 'read'> {
+  if (typeof iface !== 'string' || iface === '') return {};
+  const { revision } = objOf(message);
+  return {
+    read: {
+      iface,
+      revision: typeof revision === 'number' && Number.isInteger(revision) && revision > 0 ? revision : 1,
+    },
+  };
+}
+
 export function chatText(
   slice: ReadonlyArray<ReadMessage>,
   {
@@ -501,6 +517,7 @@ export function chatText(
           authorId: message?.authorId ?? null,
           self: message?.self === true,
           ...(message?.deleted === true ? { deleted: true } : {}),
+          ...readOf(options.iface, message),
           message,
         };
       })
