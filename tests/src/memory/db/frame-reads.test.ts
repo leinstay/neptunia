@@ -1631,6 +1631,7 @@ test("the persona's near line in a direct chat keeps its text only with context.
           intentionScores: new Map(),
           nearIntention: 0.65,
           nearLine: 0.7,
+          links: [],
           limit: 10,
           now: TURN_NOW,
         })
