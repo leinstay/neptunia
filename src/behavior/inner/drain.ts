@@ -100,7 +100,7 @@ function restrictedBy(records: ReadonlyArray<unknown>): { publicationBoundary?: 
  * The current channel of an inner turn for `group` (the coalesced wakes) and why it is that one,
  * chosen by the cause of the wake, never by recency: the first wake that runs in a place is the
  * cause. An `intention_due` wake: the intention's destination when recorded, else the channel it
- * was asked in (the wake's `placeId`, targetOf; a private chat's is that chat); `attend`: the
+ * was asked in (the wake's `placeId`, ownTurnPlaceOf; a private chat's is that chat); `attend`: the
  * place; `errand_deadline`: the channel of the intention that waits on the errand; `feedback`:
  * the current channel of the turn it reports (`here`, null when that turn had none). A heartbeat
  * or a wake with no channel: none. `why` is a short machine word (`destination`, `asked`, `attend`,
