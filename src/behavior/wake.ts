@@ -10,6 +10,7 @@
 
 import { fill, formatClock, formatDate } from '../format.ts';
 import { oneLine } from '../memory/clamp.ts';
+import { reasonText } from '../tools/codes.ts';
 import { isFiniteNumber, listOf, objOf } from '../tools/types.ts';
 import type { Obj } from '../tools/types.ts';
 
@@ -77,8 +78,13 @@ export function diagnosticText(diagnostic: unknown, labels: unknown): string {
 /** How the `<wake>` words a moment. */
 type When = (ts: unknown) => string;
 
-/** The label of `l.feedback` a fact is worded by: its kind, or the variant of an unclear send or a wake with no intention. */
+/**
+ * The label of `l.feedback` a fact is worded by: its kind, or the variant of an unclear send, of a send that carried
+ * words, or of a wake with no intention.
+ */
 function feedbackKeyOf(given: Obj, feedback: Obj): string {
+  if (given.kind === 'callFailed' && typeof given.said === 'string' && typeof feedback.callFailedSend === 'string')
+    return 'callFailedSend';
   const unclear =
     given.kind === 'sendFailed' &&
     given.unknown === true &&
@@ -95,7 +101,10 @@ function feedbackKeyOf(given: Obj, feedback: Obj): string {
 /**
  * One feedback fact (src/behavior/inner/facts.ts#feedbackFacts and the facts kept in the state) as a line:
  * `l.feedback.<kind>` filled -- `callFailed`: `{skill}`, `{status}` (`failed`, `partial`, `invalid`,
- * `denied`, `not_configured`, `refused`, `unknown`, `timeout`), `{code}`, `{text}` (the operation's own);
+ * `denied`, `not_configured`, `refused`, `unknown`, `timeout`), `{code}`, `{text}` (the operation's own), with
+ * `l.feedback.callFailedSend` for a send that carried words: `{skill}`, `{status}`, `{place}` (the fact's `chatId`
+ * and `iface` as `placeOf` names them), `{why}` (the code worded by `labels.tools.result.reasons`, else the code), `{said}` and `{reply}`
+ * (`l.feedback.callFailedReply` with `{target}`, the identity of the line it answered, when it answered one);
  * `doneWithoutDelivery`: `{id}`, `{purpose}`; `loopCut`: `{cut}` (`steps`, `time`, `no-continuation`,
  * `extra-call`), `{dropped}`, `{steps}`; `wakeDropped`: `{kind}` (the wake's), `{code}` (the outcome), `{why}`
  * (its sub-code, worded by `l.feedback.codes.<why>` when there is one), `{id}`, `{purpose}`, with
@@ -107,12 +116,13 @@ function feedbackKeyOf(given: Obj, feedback: Obj): string {
 export function feedbackFactText(
   fact: unknown,
   l: unknown,
-  { when = () => '', labels = null }: { when?: When; labels?: unknown } = {}
+  { when = () => '', labels = null, placeOf = () => '' }: { when?: When; labels?: unknown; placeOf?: PlaceOf } = {}
 ): string {
   const given = objOf(fact);
   const feedback = objOf(objOf(l).feedback);
   if (given.kind === 'diagnostic') return labels ? diagnosticText(given, labels) : '';
-  const template = feedback[feedbackKeyOf(given, feedback)];
+  const key = feedbackKeyOf(given, feedback);
+  const template = feedback[key];
   if (typeof template !== 'string' || !template) return '';
   const n = (value: unknown) => String(isFiniteNumber(value) ? value : 0);
   const purpose = oneLine(asText(given.purpose ?? ''));
@@ -127,14 +137,7 @@ export function feedbackFactText(
   const code = asText(given.code ?? '');
   switch (given.kind) {
     case 'callFailed':
-      return text(
-        fill(template, {
-          skill: asText(given.skill ?? ''),
-          status: asText(given.status ?? ''),
-          code,
-          text: oneLine(asText(given.text ?? '')),
-        })
-      );
+      return text(callFailedText(given, template, { key, feedback, labels, placeOf }));
     case 'doneWithoutDelivery':
       return fill(template, { id: asText(given.intentionId ?? ''), purpose });
     case 'loopCut':
@@ -168,6 +171,38 @@ export function feedbackFactText(
   }
 }
 
+/**
+ * A `callFailed` fact filled into `template`: `l.feedback.callFailed`, or `l.feedback.callFailedSend` (`key`) for a send
+ * that carried words.
+ */
+function callFailedText(
+  given: Obj,
+  template: string,
+  words: { key: string; feedback: Obj; labels: unknown; placeOf: PlaceOf }
+): string {
+  const { key, feedback, labels, placeOf } = words;
+  const code = asText(given.code ?? '');
+  if (key !== 'callFailedSend')
+    return fill(template, {
+      skill: asText(given.skill ?? ''),
+      status: asText(given.status ?? ''),
+      code,
+      text: oneLine(asText(given.text ?? '')),
+    });
+  const target = typeof given.replyTo === 'string' ? given.replyTo : '';
+  return fill(template, {
+    skill: asText(given.skill ?? ''),
+    status: asText(given.status ?? ''),
+    place: placeOf(asText(given.chatId ?? ''), typeof given.iface === 'string' ? given.iface : null),
+    why: reasonText(labels, code, null, fill) ?? code,
+    said: oneLine(asText(given.said)),
+    reply: target ? part(feedback, 'callFailedReply', { target }) : '',
+  });
+}
+
+/** A chat a fact names (its native id and interface) as the request names a place, '' for none. */
+export type PlaceOf = (chatId: string, iface: string | null) => string;
+
 /** `when` of `<wake>`: a moment as a date and a clock in `timezone`, '' for none. */
 function whenOf(timezone: string, locale: string): When {
   return (ts) => (isFiniteNumber(ts) ? `${formatDate(ts, timezone, locale)} ${formatClock(ts, timezone, locale)}` : '');
@@ -181,7 +216,11 @@ function whenOf(timezone: string, locale: string): When {
 export function feedbackInTurnText(
   facts: unknown,
   labels: unknown,
-  { timezone = 'UTC', locale = 'en-US' }: { timezone?: string; locale?: string } = {}
+  {
+    timezone = 'UTC',
+    locale = 'en-US',
+    placeOf = () => '',
+  }: { timezone?: string; locale?: string; placeOf?: PlaceOf } = {}
 ): string {
   const l = objOf(objOf(labels).wake);
   const header = l.feedbackInTurn;
@@ -189,7 +228,7 @@ export function feedbackInTurnText(
   if (typeof header !== 'string' || !header || typeof item !== 'string' || !item) return '';
   const when = whenOf(timezone, locale);
   const lines = listOf(facts)
-    .map((fact) => feedbackFactText(fact, l, { when, labels }))
+    .map((fact) => feedbackFactText(fact, l, { when, labels, placeOf }))
     .filter(Boolean)
     .map((text) => fill(item, { fact: text }));
   return lines.length > 0 ? [header, ...lines].join('\n') : '';
@@ -341,7 +380,7 @@ function attendValues(attend: unknown, when: When): Record<string, string> {
 export function feedbackText(
   wake: WakeBlockInput | null | undefined,
   labels: unknown,
-  { locale = 'en-US' }: { locale?: string } = {}
+  { locale = 'en-US', placeOf = () => '' }: { locale?: string; placeOf?: PlaceOf } = {}
 ): string {
   if (!wake) return '';
   const l = objOf(objOf(labels).wake);
@@ -353,7 +392,7 @@ export function feedbackText(
     const given = objOf(entry);
     if (given.kind !== 'feedback' || !item) continue;
     for (const fact of listOf(given.facts)) {
-      const text = feedbackFactText(fact, l, { when, labels });
+      const text = feedbackFactText(fact, l, { when, labels, placeOf });
       if (text) lines.push(fill(item, { fact: text }));
     }
   }
@@ -364,7 +403,7 @@ export function feedbackText(
     const gone = part(feedback, 'wakePlaceGone', { why, code: wake.placeFailure });
     if (gone) lines.push(item ? fill(item, { fact: gone }) : gone);
   }
-  const kept = feedbackInTurnText(wake.facts, labels, { timezone, locale });
+  const kept = feedbackInTurnText(wake.facts, labels, { timezone, locale, placeOf });
   if (kept) lines.push(kept);
   return lines.join('\n');
 }

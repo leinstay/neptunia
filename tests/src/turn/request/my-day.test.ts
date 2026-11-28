@@ -108,6 +108,8 @@ type Seed = {
   entry(id: string, kind: string, when: number, turn?: string): void;
   /** The memory session's sentence `what` of a stretch from `from` to `to` held by the place or the run `holder`. */
   sentence(holder: string, from: number, to: number, what: string): void;
+  /** The delivery `key` of a wake turn's held send in `state`, with the wake it belongs to. */
+  delivery(key: string, state: string): void;
 };
 
 let lineIds = 0;
@@ -279,6 +281,14 @@ function world(seed: (s: Seed) => void = () => {}) {
         ],
       });
     },
+    delivery(key, state) {
+      db.prepare(
+        "INSERT INTO wakes (id, kind, queued_at, payload, state) VALUES (?, 'intention_due', ?, '{}', 'handled')"
+      ).run(`wake-${key}`, NOW - HOUR);
+      db.prepare(
+        'INSERT INTO deliveries (key, wake_id, target, payload, state, queued_at, receipt) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run(key, `wake-${key}`, CHAT[CAFE], '{}', state, NOW - HOUR, JSON.stringify({ code: 'http-400' }));
+    },
     entry(id, kind, when, turn) {
       insertRows(db, {
         diary: [
@@ -327,6 +337,20 @@ function world(seed: (s: Seed) => void = () => {}) {
     await op.succeeded({ messageId: `m-${when}` });
     await settled();
   }
+  /** A call of `skill` at `when` in `place` whose send a wake turn's hold kept under the delivery `key`. */
+  async function held(place: string, skill: string, key: string, when: number, turn = `t-${when}`) {
+    clock.at = when;
+    const op = journal.op(place, {
+      placeId: CHAT[place],
+      turnId: turn,
+      name: 'skill',
+      by: 'persona',
+      input: { skill },
+    });
+    await op.started();
+    await op.succeeded({ held: key });
+    await settled();
+  }
   /** A skill call of the persona's at `when` from a turn in `place` that acted in the chat `target` names. */
   async function callInto(place: string, skill: string, target: string, when: number, turn = `t-${when}`) {
     clock.at = when;
@@ -343,7 +367,7 @@ function world(seed: (s: Seed) => void = () => {}) {
   }
   const day = (ctx: unknown = groupContext('discord'), options: Partial<typeof OPTIONS> = {}): Day =>
     dayOf(read(), ctx, placeNames, NOW, TZ, { ...OPTIONS, ...options });
-  return { act, callInto, day };
+  return { act, callInto, held, day };
 }
 
 /** The event lines of `<my_day>`, its header left out. */
@@ -367,6 +391,21 @@ test('lists one call line per action of today, a post, a skill call, a GIF and a
     lines.every((one) => one.includes('café')),
     lines.join('\n')
   );
+});
+
+test('leaves out a held send whose delivery did not go out, and lists one that did', async () => {
+  // Bug: the hold answered ok, so a reply that failed on the platform is listed among the calls that went through.
+  const w = world((s) => {
+    s.delivery('k-failed', 'failed');
+    s.delivery('k-unknown', 'unknown');
+    s.delivery('k-sent', 'sent');
+  });
+  await w.held(CAFE, 'message.create', 'k-failed', NOW - 30 * MIN);
+  await w.held(CAFE, 'message.create', 'k-unknown', NOW - 20 * MIN);
+  await w.held(CAFE, 'draw.create', 'k-sent', NOW - 10 * MIN);
+  const lines = calls(w.day());
+  assert.equal(lines.length, 1, lines.join('\n'));
+  assert.ok(lines[0]?.includes('draw.create'), lines.join('\n'));
 });
 
 test('lists no more call lines than its setting', async () => {

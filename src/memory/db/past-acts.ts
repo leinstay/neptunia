@@ -113,6 +113,8 @@ export type Done = {
   turnId: string | null;
   /** Whether the turn's context may read the row it came from. */
   seen: boolean;
+  /** The key of the delivery a wake turn's hold kept the call's send under, null for a call that sent nothing held. */
+  held: string | null;
 };
 
 /**
@@ -142,8 +144,9 @@ function opDone(base: RowBase, extra: Record<string, unknown>, seen: Map<string,
   if (opId) seen.set(opId, known);
   const op = textOf(extra.name);
   if (extra.phase !== 'succeeded' || !op || !LISTED_OPS.has(op)) return null;
-  if (!opId) return { ...base, op, skill: null, target: null };
-  return { ...base, op, skill: op === 'skill' ? known.skill : null, target: known.target };
+  const held = textOf(objectOf(extra.result).held);
+  if (!opId) return { ...base, op, skill: null, target: null, held };
+  return { ...base, op, skill: op === 'skill' ? known.skill : null, target: known.target, held };
 }
 
 /** The executed actions an `inner` line lists. */
@@ -151,16 +154,22 @@ function innerDone(base: RowBase, extra: Record<string, unknown>): Array<Done> {
   const done: Array<Done> = [];
   for (const entry of Array.isArray(extra.actions) ? (extra.actions as Array<Record<string, unknown>>) : []) {
     if (entry?.status !== 'executed' || entry.result !== 'ok' || typeof entry.skill !== 'string') continue;
-    done.push({ ...base, op: 'skill', skill: entry.skill, target: channelOf(entry.target) });
+    done.push({ ...base, op: 'skill', skill: entry.skill, target: channelOf(entry.target), held: null });
   }
   return done;
 }
 
+/** Whether the delivery `key` of a held send went out. */
+const heldSent = (db: Db, key: string): boolean =>
+  db.prepare('SELECT state FROM deliveries WHERE key = ?').get(key)?.state === 'sent';
+
 /**
  * The calls of the journal's `day` rows: each operation that succeeded once, at its closing line, and each executed
- * action of an inner turn's `inner` line.
+ * action of an inner turn's `inner` line. A call whose send a wake turn held counts once its delivery is `sent`
+ * (src/behavior/inner/deliveries.ts): a send that failed, whose outcome is unknown or that never left is no call that
+ * went through.
  */
-export function callsOfRows(rows: ReadonlyArray<Record<string, unknown>>): Array<Done> {
+export function callsOfRows(db: Db, rows: ReadonlyArray<Record<string, unknown>>): Array<Done> {
   const seen = new Map<string, OpSeen>();
   const ops: Array<Done> = [];
   const inner: Array<Done> = [];
@@ -180,7 +189,9 @@ export function callsOfRows(rows: ReadonlyArray<Record<string, unknown>>): Array
   // An inner turn's action that its own operation already lists stays once.
   const key = (one: Done): string => `${one.turnId ?? ''}\u0000${one.skill ?? ''}`;
   const listed = new Set(ops.filter((one) => one.turnId).map(key));
-  return [...ops, ...inner.filter((one) => !one.turnId || !listed.has(key(one)))].sort((a, b) => a.at - b.at);
+  return [...ops, ...inner.filter((one) => !one.turnId || !listed.has(key(one)))]
+    .filter((one) => one.held === null || heldSent(db, one.held))
+    .sort((a, b) => a.at - b.at);
 }
 
 /** A stored record's fields the window reads, null for a record without an id or a purpose. */
@@ -449,7 +460,7 @@ function actedOf(db: Db, run: Record<string, unknown>, note: TurnNote | undefine
     )
     .all(String(run.started_at), String(run.finished_at), String(run.id));
   const acted: Record<string, number> = {};
-  for (const one of callsOfRows(note ? [...rows, note.row] : rows)) {
+  for (const one of callsOfRows(db, note ? [...rows, note.row] : rows)) {
     const skill = reachingOf(one);
     if (skill !== null) acted[skill] = (acted[skill] ?? 0) + 1;
   }

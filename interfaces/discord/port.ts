@@ -4,7 +4,8 @@
 // channel the caller already holds first, when it passes `lookupChannel`); a message notifies nobody: its
 // `allowedMentions` parse nothing and name nobody, so a mention the persona writes shows as one and pings no one; edit and delete touch only messages the
 // bot wrote (else `forbidden`). Discord's answers are normalised: a 429 is `failed` and
-// retryable, a 403 `forbidden`, any other 4xx `failed` with its `http-<status>` code; a 5xx, a
+// retryable, a 403 `forbidden`, a reply refused because the message it answers is gone `failed` with `reply-gone`,
+// any other 4xx `failed` with its `http-<status>` code; a 5xx, a
 // timeout or a network error once the request may have left is `unknown` -- it may have taken
 // effect, so the caller never sends it again blindly. A failure while looking the target up is
 // always `failed`: nothing was sent. A text longer than `maxChars` is posted as several messages
@@ -148,6 +149,18 @@ export function discordFailure(err: unknown, { sent }: { sent: boolean }): PortR
   // Once the request may have left, its effect is unknown and never retried blindly.
   if (sent) return notOk('unknown', code, { cause: err });
   return notOk('failed', code, { retryable: status !== null || timedOut, cause: err });
+}
+
+/**
+ * Whether Discord refused a reply because the message it answers does not exist: a form body refusal (JSON code
+ * 50035, https://docs.discord.com/developers/topics/opcodes-and-status-codes#json-json-error-codes) whose errors stand
+ * under the field `message_reference` (https://docs.discord.com/developers/reference#error-messages), which a send
+ * with `fail_if_not_exists` gets when "the referenced message doesn't exist"
+ * (https://docs.discord.com/developers/resources/message#message-reference-structure).
+ */
+function replyGone(err: unknown): boolean {
+  const raw = objOf(Reflect.get(Object(err), 'rawError'));
+  return raw.code === 50035 && Object.hasOwn(objOf(raw.errors), 'message_reference');
 }
 
 /** A Discord custom emoji markup's id (`<:name:id>`, `<a:name:id>`), else the emoji as given. */
@@ -336,9 +349,10 @@ export function createDiscordAdapter({
       });
       if (isVoice) payload.flags = MessageFlags.IsVoiceMessage;
     }
-    // The key is always there, undefined without a target: the payload the engine always sent.
+    // The key is always there, undefined without a target: the payload the engine always sent. A reply to a message
+    // that is gone fails (replyGone) instead of posting as a plain line.
     payload.reply = content.replyTo
-      ? { messageReference: content.replyTo.messageId, failIfNotExists: false }
+      ? { messageReference: content.replyTo.messageId, failIfNotExists: true }
       : undefined;
     // Nobody is notified: no parsing of the text, no member named, no ping for the replied author. The message still
     // notifies the channel like any other, so no suppress flag is added (a voice message keeps its voice flag).
@@ -408,7 +422,11 @@ export function createDiscordAdapter({
           results.push(ok(ref, sent?.createdTimestamp));
           files.push(...postedFiles(sent));
         } catch (err) {
-          results.push(discordFailure(err, { sent: true }));
+          results.push(
+            index === 0 && content.replyTo && replyGone(err)
+              ? notOk('failed', CODE.REPLY_GONE, { cause: err })
+              : discordFailure(err, { sent: true })
+          );
           break;
         }
       }
