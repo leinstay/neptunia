@@ -18,7 +18,7 @@ import { dbOf } from '../../../../src/memory/db/types.ts';
 import type { Db } from '../../../../src/memory/db/types.ts';
 import { createJournal } from '../../../../src/memory/journal.ts';
 import { apiNameOf } from '../../../../src/tools/definitions.ts';
-import { fill } from '../../../../src/format.ts';
+import { fill, formatDate } from '../../../../src/format.ts';
 import { dayOf } from '../../../../src/turn/request/my-day.ts';
 import type { Day } from '../../../../src/turn/request/my-day.ts';
 import { labels } from '../../../fixtures/labels.ts';
@@ -65,7 +65,7 @@ const { things, thingsMany, acts } = labels.myDay;
 const PICTURE = things['draw.create'];
 const PICTURES = thingsMany['draw.create'];
 const LABELS = { myDay: labels.myDay, calls: labels.calls, locale: labels.locale };
-const OPTIONS = { events: 12, calls: 12, sinceLastEntry: false, labels: LABELS };
+const OPTIONS = { events: 12, calls: 12, heartbeats: 0, sinceLastEntry: false, labels: LABELS };
 
 const opened: Array<MemoryDbService> = [];
 after(async () => {
@@ -106,8 +106,11 @@ type Seed = {
   request(turn: string, when: number, calls: ReadonlyArray<[string, Record<string, unknown>]>): void;
   /** A stored diary entry of `kind` at `when`, written by `turn`. */
   entry(id: string, kind: string, when: number, turn?: string): void;
-  /** The memory session's sentence `what` of a stretch from `from` to `to` held by the place or the run `holder`. */
-  sentence(holder: string, from: number, to: number, what: string): void;
+  /**
+   * The memory session's sentence `what` of a stretch from `from` to `to` held by the place or the run `holder`, in the
+   * scope of the place `scope` when given.
+   */
+  sentence(holder: string, from: number, to: number, what: string, scope?: string): void;
 };
 
 let lineIds = 0;
@@ -261,8 +264,8 @@ function world(seed: (s: Seed) => void = () => {}) {
         )
       );
     },
-    sentence(holder, from, to, what) {
-      const place = holder in CHAT ? holder : null;
+    sentence(holder, from, to, what, scope) {
+      const place = scope ?? (holder in CHAT ? holder : null);
       insertRows(db, {
         episodes: [
           {
@@ -771,6 +774,103 @@ test("an intention's line ends with the sentence of the stretch that holds the l
   const quiet = lines.find((line) => line.includes('[10:50]')) ?? '';
   assert.ok(sent.endsWith(about), lines.join('\n'));
   assert.ok(!quiet.includes('ΓΙΑ-ΤΗΝ-ΠΡΟΘΕΣΗ'), quiet);
+});
+
+// The earlier heartbeats that open a heartbeat's `<my_day>`.
+
+/** The moment `hh:mm` of the day `days` before the test's day. */
+const daysBefore = (days: number, hh: number, mm: number): number => at(hh, mm) - days * 24 * HOUR;
+/** The line of an earlier heartbeat at `when` that tells `what`, in the fixture's words. */
+const earlierLine = (when: number, what: string): string =>
+  fill(String(labels.myDay.earlierHeartbeat), { date: formatDate(when, TZ, labels.locale), time: '09:00', what });
+
+test("a heartbeat's day opens with an earlier heartbeat and its sentence under its own header, before today's events", () => {
+  // Bug: a heartbeat sees nothing of the heartbeats of earlier days, so the persona comes back to the same wishes.
+  const before = daysBefore(2, 9, 0);
+  const w = world((s) => {
+    s.wakeRun('hb-old', 'heartbeat', before);
+    s.sentence('hb-old', before, before + MIN, 'ΔΙΑΒΑΣΑ-ΤΟ-ΚΑΦΕ');
+    s.personaLine(CAFE, at(10, 0));
+  });
+  const day = w.day(internalContext(), { heartbeats: 40 });
+  assert.equal(day.events[0], labels.myDay.earlierHeader, day.events.join('\n'));
+  assert.equal(day.events[1], earlierLine(before, 'ΔΙΑΒΑΣΑ-ΤΟ-ΚΑΦΕ'), day.events.join('\n'));
+  assert.equal(day.events[2], fill(String(labels.myDay.header), { date: formatDate(NOW, TZ, labels.locale) }));
+  assert.ok(day.events[3]?.includes('café'), day.events.join('\n'));
+  assert.equal(day.events.length, 4, day.events.join('\n'));
+});
+
+test('the newest earlier heartbeats of the setting are kept, oldest first, and none of today among them', () => {
+  // Bug: the oldest are kept instead of the newest, the order runs backwards, or today's heartbeat is told twice.
+  const w = world((s) => {
+    for (const [days, what] of [
+      [4, 'ΤΕΣΣΕΡΑ'],
+      [3, 'ΤΡΙΑ'],
+      [2, 'ΔΥΟ'],
+      [1, 'ΕΝΑ'],
+    ] as const) {
+      s.wakeRun(`hb-${days}`, 'heartbeat', daysBefore(days, 9, 0));
+      s.sentence(`hb-${days}`, daysBefore(days, 9, 0), daysBefore(days, 9, 1), what);
+    }
+    s.wakeRun('hb-today', 'heartbeat', at(9, 0));
+    s.sentence('hb-today', at(9, 0), at(9, 1), 'ΣΗΜΕΡΑ');
+  });
+  const day = w.day(internalContext(), { heartbeats: 2 });
+  assert.deepEqual(day.events.slice(1, 3), [
+    earlierLine(daysBefore(2, 9, 0), 'ΔΥΟ'),
+    earlierLine(daysBefore(1, 9, 0), 'ΕΝΑ'),
+  ]);
+  assert.ok(!day.events.join('\n').includes('ΤΡΙΑ'), day.events.join('\n'));
+  assert.equal(day.events.filter((line) => line.includes('ΣΗΜΕΡΑ')).length, 1, day.events.join('\n'));
+  assert.ok(day.events.at(-1)?.includes('ΣΗΜΕΡΑ'), day.events.join('\n'));
+});
+
+test('an earlier heartbeat with no stored sentence reads what it read, searched and set, with its date', async () => {
+  // Bug: a heartbeat the memory session wrote no sentence for is left out, or reads with no date beside its time.
+  const before = daysBefore(1, 9, 0);
+  const w = world((s) => {
+    s.wakeRun('hb-old', 'heartbeat', before);
+    s.intention('i-hb', 'ΣΚΟΠΟΣ-ΚΑΡΔΙΑΣ');
+    s.request('hb-old', before + MIN, [['web.search', { query: 'ΑΣΤΕΡΙΑ' }]]);
+    s.innerEnd('hb-old', before + 5 * MIN, SET_HB);
+  });
+  await w.callInto(PERSONA_ID, 'conversation.read', CHAT[CAFE], before + 2 * MIN, 'hb-old');
+  const [, line = ''] = w.day(internalContext(), { heartbeats: 40 }).events;
+  assert.ok(line.startsWith(earlierLine(before, '')), line);
+  for (const part of ['café', 'ΑΣΤΕΡΙΑ', 'ΣΚΟΠΟΣ-ΚΑΡΔΙΑΣ']) assert.ok(line.includes(part), line);
+});
+
+test('with the setting at 0 a heartbeat shows no earlier heartbeat', () => {
+  // Bug: the owner turns the earlier heartbeats off and they still fill the request.
+  const before = daysBefore(1, 9, 0);
+  const w = world((s) => {
+    s.wakeRun('hb-old', 'heartbeat', before);
+    s.sentence('hb-old', before, before + MIN, 'ΠΑΛΙΟ');
+    s.personaLine(CAFE, at(10, 0));
+  });
+  const day = w.day(internalContext(), { heartbeats: 0 });
+  assert.ok(!day.events.join('\n').includes('ΠΑΛΙΟ'), day.events.join('\n'));
+  assert.ok(!day.events.includes(String(labels.myDay.earlierHeader)), day.events.join('\n'));
+});
+
+test('a heartbeat with no earlier heartbeat and no event of today has no <my_day>', () => {
+  // Bug: the block of earlier heartbeats writes its header over nothing.
+  assert.deepEqual(world().day(internalContext(), { heartbeats: 40 }).events, []);
+});
+
+test("an earlier heartbeat's sentence the turn's context may not read is not shown", () => {
+  // Bug: the sentences of earlier heartbeats are read outside the turn's context, so a group learns of a private chat.
+  const before = daysBefore(1, 9, 0);
+  const w = world((s) => {
+    s.wakeRun('hb-old', 'heartbeat', before);
+    s.sentence('hb-old', before, before + MIN, 'ΙΔΙΩΤΙΚΟ', DM);
+  });
+  assert.ok(
+    w.day(dmContext(ZOE, 'discord', DM), { heartbeats: 40 }).events.some((line) => line.includes('ΙΔΙΩΤΙΚΟ')),
+    'the sentence is stored and its own chat reads it'
+  );
+  const day = w.day(groupContext('discord'), { heartbeats: 40 });
+  assert.ok(!day.events.join('\n').includes('ΙΔΙΩΤΙΚΟ'), day.events.join('\n'));
 });
 
 const REPLY_TURN_TAIL_LINES_MIN = 60_000;

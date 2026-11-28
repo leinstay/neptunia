@@ -58,6 +58,14 @@ export const CONTEXT: ReadonlyArray<SchemaEntry> = [
       "How many events of the persona's day `<my_day>` lists, the newest kept and the header saying how many older ones it leaves out. `0` leaves the block out",
   },
   {
+    'key': 'context.myDay.heartbeats',
+    'types': ['number'],
+    'reader': 'src/turn/phases/request/build.ts',
+    'default': 40,
+    'text':
+      "How many of the persona's heartbeats of earlier days a heartbeat's `<my_day>` opens with, the newest kept and each as the sentence memory stored for it. They do not count against `context.myDay.lines`, and no other turn shows them. `0` leaves them out",
+  },
+  {
     'key': 'context.calls.lines',
     'types': ['number'],
     'reader': 'src/turn/phases/request/build.ts',

@@ -35,7 +35,7 @@ export type InputsConfig = {
   context?: {
     caps?: { intentions?: number } | null;
     places?: unknown;
-    myDay?: { lines?: number } | null;
+    myDay?: { lines?: number; heartbeats?: number } | null;
     calls?: { lines?: number } | null;
   } | null;
 };

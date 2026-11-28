@@ -121,7 +121,8 @@
       "minMinutes": 5
     },
     "myDay": {
-      "lines": 12
+      "lines": 12,
+      "heartbeats": 40
     },
     "calls": {
       "lines": 12

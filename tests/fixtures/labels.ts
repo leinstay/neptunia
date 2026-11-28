@@ -608,6 +608,8 @@ export const labels = {
     diary: '[{time}] diary entry ({kind})',
     diaryNoKind: '[{time}] diary entry',
     about: ' ABOUT {what}',
+    earlierHeader: 'earlier own times:',
+    earlierHeartbeat: '[{date} {time}] {what}',
   },
   calls: {
     header: 'calls ({date}):',
