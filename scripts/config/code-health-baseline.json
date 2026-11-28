@@ -210,7 +210,7 @@
     },
     "src/intentions/blocks.ts": {
       "activeLine": {
-        "complexity": 23
+        "complexity": 22
       }
     },
     "src/intentions/model.ts": {

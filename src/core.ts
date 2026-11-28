@@ -1066,6 +1066,8 @@ async function buildCore(
     intentions,
     // `<places>` on an addressed turn (context.places): the inner life's places view, read at call time.
     places: (options: Untyped) => inner.places(options),
+    // `<intentions>`: whether the wake of an intention's due time ran, read at call time.
+    wakeHandled: (wakeId: string) => inner.wakeHandled(wakeId),
   });
   // The persona's diary: its own entries on a day plan as the diary wake, ticked below, each published to the
   // diary's mirrors.

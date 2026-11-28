@@ -975,6 +975,20 @@ export function reconcileWait(
 }
 
 /**
+ * The place where the wake of an intention runs its turn (src/behavior/inner/queue.ts#wakeOfDue): a private chat's
+ * intention in that chat, any other in its destination, else in the chat it was set in; `placeId` null: nowhere.
+ */
+export function ownTurnPlaceOf(intention: {
+  provenance?: { scope?: unknown; placeId?: string } | null;
+  destination?: string | null;
+}): { placeId: string | null; dmChat: boolean } {
+  const asked = intention.provenance?.placeId ?? null;
+  const dmChat = intention.provenance?.scope === 'dm';
+  const placeId = dmChat ? asked : (intention.destination ?? asked);
+  return { placeId: placeId || null, dmChat };
+}
+
+/**
  * What is due at `now`, for the scheduler of step 2 (listing, not choosing): every `pending` or
  * `waiting` record whose `dueAt` is at or before `now` (`reason: 'due'`), and every `waiting` one
  * past its `waitDeadline` (`reason: 'wait-deadline'`), the earliest moment first. A proposed
