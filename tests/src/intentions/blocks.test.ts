@@ -110,6 +110,16 @@ test('intentionsBlockText: an intention with a due time and no place says its ow
   );
 });
 
+test('intentionsBlockText: an intention whose wake of its due time has run promises no turn of its own', () => {
+  // Bug: the persona left an intention open after its own turn, with the same due time, and every later turn read that
+  // a turn of its own still comes, while the handled wake id keeps the engine from waking them for it again.
+  const record = own('i1', { dueAt: T0 - HOUR, destination: 'c9' });
+  assert.equal(
+    intentionsBlockText([record], OWN_TURN, { channelNameOf: namesOf, ran: ['i1'] }),
+    `H\ni1|P|σκοπός i1 · due ${at(T0 - HOUR)} · to #γενικά`
+  );
+});
+
 test('intentionsBlockText: the intention the turn is due for and one with no due time keep their lines', () => {
   const now = own('i1', { dueAt: T0 + HOUR, destination: 'c9' });
   const later = own('i2', { destination: 'c4' });
@@ -248,7 +258,48 @@ async function intentionTurn(destination = 'c1'): Promise<string> {
   }
 }
 
+/**
+ * The first request of a feedback turn in the room `c1` while one open intention for that room has a due time past, and
+ * `handled` says whether the inner life handled a wake id: the line of that intention.
+ */
+async function feedbackLine(handled: (wakeId: string, intentionId: string) => boolean): Promise<string> {
+  const world = serviceWorld();
+  try {
+    const made = { id: '' };
+    const run = await serviceTurn({
+      world,
+      wake: () => serviceWake('feedback'),
+      answers: ['<skip/>'],
+      chat: { iface: 'fake', chatId: 'c1' },
+      seed: (service) => {
+        const set = service.set({
+          purpose: 'ΣΚΟΠΟΣ-ΣΤΟ-ΔΩΜΑΤΙΟ',
+          dueAt: TURN_NOW - MIN,
+          destination: 'c1',
+          by: 'persona',
+        }) as { intention?: { id: string } };
+        made.id = set.intention?.id ?? '';
+      },
+      wakeHandled: (wakeId) => handled(wakeId, made.id),
+    });
+    return intentionLine(run.requests[0] ?? '');
+  } finally {
+    world.close();
+  }
+}
+
 describe('the destination of an intention on the fake interface', () => {
+  test('a feedback turn reads that the own turn of an intention comes until the wake of its due time ran', async () => {
+    // Bug: the line promises a turn of its own after the wake of that due time ran and the persona left it open, while
+    // the handled wake id keeps the engine from waking them for it again; or the caller asks under another wake id.
+    const waiting = await feedbackLine(() => false);
+    assert.match(waiting, /a turn of its own/, waiting);
+    const ran = await feedbackLine((wakeId, id) => wakeId === `inner.wake:intention_due:${id}:${TURN_NOW - MIN}`);
+    assert.ok(ran.includes('ΣΚΟΠΟΣ-ΣΤΟ-ΔΩΜΑΤΙΟ'), ran);
+    assert.doesNotMatch(ran, /a turn of its own/, ran);
+    assert.match(ran, /for #c[0-9a-z]+/, ran);
+  });
+
   before(() => useIface('fake'));
   after(() => useIface('discord'));
 

@@ -294,6 +294,8 @@ export type ServiceTurnSpec = {
   embedNotice?: EmbedNotice;
   /** Whether the turn runs in shadow mode, as `wakes.mode` `shadow` runs it. */
   shadow?: boolean;
+  /** Whether the inner life handled the wake of an id, as src/core.ts answers it; none when absent. */
+  wakeHandled?: (wakeId: string) => boolean;
 };
 
 /** The adapter that answers a call naming one of `others`' interfaces by that one, and every other call by `main`. */
@@ -336,7 +338,7 @@ function cliAdapter(): Fake {
   return cli;
 }
 
-type RigSpec = Pick<ServiceTurnSpec, 'seed' | 'adapters' | 'labels' | 'rng' | 'embedNotice'> & {
+type RigSpec = Pick<ServiceTurnSpec, 'seed' | 'adapters' | 'labels' | 'rng' | 'embedNotice' | 'wakeHandled'> & {
   mind: World;
   settings?: Record<string, number>;
   /** Laid over SERVICE_CONTEXT, such as `channelMessages`. */
@@ -477,6 +479,7 @@ function rigOf(spec: RigSpec) {
       intentions,
       ...(spec.rng ? { rng: spec.rng } : {}),
       ...(spec.embedNotice ? { embedNotice: spec.embedNotice } : {}),
+      ...(spec.wakeHandled ? { wakeHandled: spec.wakeHandled } : {}),
     });
   const turns = runner();
   /**

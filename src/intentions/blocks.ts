@@ -35,8 +35,8 @@ type LineOptions = {
   unnamed: string;
   now: number | null;
   noticeMs: number;
-  /** Whether the turn is due for this intention (`due`): it is the intention's own turn. */
-  isDueHere: boolean;
+  /** Whether a turn of its own still comes for this intention: not this turn (`due`) and its wake has not run (`ran`). */
+  isOwnTurnAhead: boolean;
 };
 
 /** `context.caps.intentions` when it is missing (config.json carries the same). */
@@ -60,7 +60,7 @@ function part(l: Untyped, key: string, values: Record<string, unknown>): string 
 function activeLine(
   record: Intention,
   l: Untyped,
-  { timezone, locale, channelNameOf, nameOf, handleOf, unknown, unnamed, now, noticeMs, isDueHere }: LineOptions
+  { timezone, locale, channelNameOf, nameOf, handleOf, unknown, unnamed, now, noticeMs, isOwnTurnAhead }: LineOptions
 ): string {
   // A person by their handle, a place as the caller's namer gives it (the request's own naming of a place); the id only under labels with no word for one nobody names.
   const person = (id: string): string => (handleOf ? handleOf(id) : nameOf(id)) || unknown || id;
@@ -77,8 +77,9 @@ function activeLine(
   if (typeof record.every?.period === 'string' && record.every.period)
     pieces.push(part(l, 'every', { period: record.every.period }));
   // An open intention with a due time gets a wake of its own then (src/intentions/model.ts#dueList), in the place
-  // its turn runs in; a turn that wake is not for says so, and a place it names needs no destination beside it.
-  const ownPlace = isFiniteNumber(record.dueAt) && !isDueHere ? ownTurnPlaceOf(record).placeId : undefined;
+  // its turn runs in, once per due time; a turn that wake is not for says so until it ran, and a place it names needs
+  // no destination beside it.
+  const ownPlace = isFiniteNumber(record.dueAt) && isOwnTurnAhead ? ownTurnPlaceOf(record).placeId : undefined;
   let ownTurn = '';
   if (ownPlace) ownTurn = part(l, 'ownTurn', { place: place(ownPlace) });
   else if (ownPlace === null) ownTurn = part(l, 'ownTurnNowhere', {});
@@ -122,7 +123,8 @@ function activeLine(
  * only under labels that hold neither word. `now` (epoch ms) and
  * `expiryNoticeDays` (`intentions.expiryNoticeDays`, read by the caller now) decide which lines
  * end with their expiry; without `now` none does. The intentions of `due` (the ones that woke the persona) come first
- * and are kept whatever the budget.
+ * and are kept whatever the budget. Every other one with a due time says that a turn of its own comes then, unless it
+ * is in `ran`: the wake of its current due time has run, so none comes for that time.
  */
 export function intentionsBlockText(
   records: unknown,
@@ -138,6 +140,7 @@ export function intentionsBlockText(
     now = null,
     expiryNoticeDays = DEFAULTS.expiryNoticeDays,
     due = [],
+    ran = [],
   }: {
     timezone?: string;
     locale?: string;
@@ -149,6 +152,7 @@ export function intentionsBlockText(
     now?: number | null;
     expiryNoticeDays?: number;
     due?: ReadonlyArray<string>;
+    ran?: ReadonlyArray<string>;
   } = {}
 ): string {
   const l = labels?.intentions;
@@ -168,9 +172,9 @@ export function intentionsBlockText(
   const unnamed = words(labels?.spatial?.unnamed);
   const options = { timezone, locale, channelNameOf, nameOf, handleOf, unknown, unnamed, now, noticeMs };
   for (const record of list.filter((one) => due.includes(one.id)))
-    take(activeLine(record, l, { ...options, isDueHere: true }));
+    take(activeLine(record, l, { ...options, isOwnTurnAhead: false }));
   for (const record of list.filter((one) => !due.includes(one.id))) {
-    const text = activeLine(record, l, { ...options, isDueHere: false });
+    const text = activeLine(record, l, { ...options, isOwnTurnAhead: !ran.includes(record.id) });
     if (!fits(text)) break;
     take(text);
   }
