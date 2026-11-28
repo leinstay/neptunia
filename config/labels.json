@@ -575,7 +575,9 @@
       "heartbeatNothing": "it ended with nothing set",
       "diary": "[{time}] you wrote a diary entry of the kind {kind}",
       "diaryNoKind": "[{time}] you wrote a diary entry",
-      "about": ". What it was about: {what}"
+      "about": ". What it was about: {what}",
+      "earlierHeader": "Your own time on earlier days, as you remember it, oldest first:",
+      "earlierHeartbeat": "[{date}, {time}] {what}"
     },
     "calls": {
       "header": "Your calls today ({date}), oldest first:",

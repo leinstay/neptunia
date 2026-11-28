@@ -164,8 +164,9 @@ function frameOfTurn(
 /**
  * The persona's day under the turn's context in the labels' words (`labels.myDay`, `labels.calls`): the bodies of
  * `<my_day>`, at most `context.myDay.lines` events, and of `<calls>`, at most `context.calls.lines` calls, read now.
- * The events start at their last diary entry when `sinceLastEntry`, else at the start of the day. Each is null when
- * empty, and both without a reader or a context and on a failed read (logged).
+ * A heartbeat's `<my_day>` opens with at most `context.myDay.heartbeats` heartbeats of earlier days, and no other
+ * turn's does. The events start at their last diary entry when `sinceLastEntry`, else at the start of the day. Each is
+ * null when empty, and both without a reader or a context and on a failed read (logged).
  */
 function dayParts(
   ctx: Pick<PhaseContext, 'day' | 'turnContextOf'>,
@@ -175,10 +176,12 @@ function dayParts(
     config: Prepared['config'];
     prompts: Prepared['prompts'];
     now: number;
+    /** The kind of the wake an inner turn runs for, null for a turn no wake started. */
+    wakeKind: string | null;
   },
   sinceLastEntry: boolean
 ): { myDay: Array<string> | null; calls: Array<string> | null } {
-  const { draft, channel, config, prompts, now } = turn;
+  const { draft, channel, config, prompts, now, wakeKind } = turn;
   const settings = config.context;
   const memoryContext = ctx.turnContextOf(draft, channel);
   if (!ctx.day || !memoryContext) return { myDay: null, calls: null };
@@ -187,6 +190,7 @@ function dayParts(
     const day = ctx.day(memoryContext, now, String(config.bot?.timezone ?? 'UTC'), {
       events: settings?.myDay?.lines ?? 0,
       calls: settings?.calls?.lines ?? 0,
+      heartbeats: wakeKind === 'heartbeat' ? (settings?.myDay?.heartbeats ?? 0) : 0,
       sinceLastEntry,
       labels: {
         myDay: (labels?.myDay as Readonly<Record<string, unknown>> | undefined) ?? null,
@@ -1143,7 +1147,7 @@ export async function buildTurnRequest(
     // The persona's one previous think: the latest finished turn tied to this place within the window (an inner turn imports none).
     previousThink: earlierThinkFor({ channel, isDm, draft, mode: finalMode }),
     // `<my_day>` and `<calls>`: the persona's day under this turn's context, a diary post's since their last entry.
-    ...dayParts(ctx, { draft, channel, config, prompts, now }, finalMode === 'diary'),
+    ...dayParts(ctx, { draft, channel, config, prompts, now, wakeKind }, finalMode === 'diary'),
     // The call marks, put among the lines of `<chat>` by time.
     callMarks,
     // The owner's rules, read now (src/memory/store-rules.ts).

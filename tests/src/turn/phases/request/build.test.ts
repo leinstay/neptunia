@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { createFakeAdapter } from '../../../../../scripts/lib/fake.ts';
 import { fill } from '../../../../../src/format.ts';
+import { insertRows } from '../../../../../src/memory/db/rows.ts';
+import { finishRun, startRun } from '../../../../../src/memory/db/wakes.ts';
 import '../../../../../src/tools/operations/index.ts';
 import { blockOf, TEXT as FRAME_TEXT, frameTurn, gistOf, partOf } from '../../../../fixtures/diary-frame.ts';
 import {
@@ -549,6 +551,92 @@ describe('memory in a reply turn', () => {
         'the line of Νίκος stands in <recall>'
       );
       assert.match(replyTurnMemoryPeopleOf(second[0]), /Νίκος/);
+    } finally {
+      world.close();
+    }
+  });
+});
+
+/** The service world with a heartbeat of two days ago whose stored sentence is `what`. */
+function worldWithEarlierHeartbeat(what = 'ΧΘΕΣΙΝΟΣ-ΧΡΟΝΟΣ'): World {
+  const world = serviceWorld();
+  const at = TURN_NOW - 48 * 60 * MIN;
+  startRun(world.handle, {
+    id: 'hb-old',
+    kind: 'heartbeat',
+    startedAt: at,
+    inputs: { wakes: [], intentions: [], facts: [] },
+  });
+  finishRun(world.handle, { id: 'hb-old', status: 'succeeded', outcome: 'skip', finishedAt: at + MIN });
+  insertRows(world.db, {
+    episodes: [
+      {
+        ...{ id: 'stretch:hb-old', kind: 'stretch', writer: 'stretch', holder_id: 'hb-old', place_id: null },
+        ...{ start_ms: at, last_ms: at + MIN, what },
+        ...{ scope_kind: 'group', scope_iface: 'fake', scope_dm: null },
+      },
+    ],
+  });
+  return world;
+}
+
+const EARLIER_DAY = { myDay: { lines: 12, heartbeats: 40 }, calls: { lines: 12 } };
+
+describe("the earlier heartbeats in a turn's <my_day>", () => {
+  before(() => useIface('fake'));
+  after(() => useIface('discord'));
+
+  test('a heartbeat opens its <my_day> with the sentence of a heartbeat of an earlier day', async () => {
+    // Bug: the setting is read but never handed to the day's reader, so a heartbeat still sees only today.
+    const world = worldWithEarlierHeartbeat();
+    try {
+      const run = await serviceTurn({
+        world,
+        wake: serviceWake('heartbeat'),
+        answers: ['<skip/>'],
+        chat: null,
+        context: EARLIER_DAY,
+      });
+      const day = innerTurnServiceBlockOf(run.requests[0] ?? '', 'my_day');
+      const header = shippedLabels.myDay?.earlierHeader;
+      assert.ok(typeof header === 'string' && day.startsWith(header), day);
+      assert.ok(day.includes('ΧΘΕΣΙΝΟΣ-ΧΡΟΝΟΣ'), day);
+    } finally {
+      world.close();
+    }
+  });
+
+  test("an earlier heartbeat's sentence that names a line reaches the heartbeat with no raw line identity", async () => {
+    // Bug: the earlier heartbeats' lines skip the resolver of <my_day>, so the persona reads a stored `src:` identity.
+    const world = worldWithEarlierHeartbeat('ΧΘΕΣΙΝΟΣ-ΧΡΟΝΟΣ src:fake:m404:1');
+    try {
+      const run = await serviceTurn({
+        world,
+        wake: serviceWake('heartbeat'),
+        answers: ['<skip/>'],
+        chat: null,
+        context: EARLIER_DAY,
+      });
+      const day = innerTurnServiceBlockOf(run.requests[0] ?? '', 'my_day');
+      assert.ok(day.includes('ΧΘΕΣΙΝΟΣ-ΧΡΟΝΟΣ'), day);
+      assert.ok(!day.includes('src:fake:m404'), day);
+    } finally {
+      world.close();
+    }
+  });
+
+  test('a reply turn shows no earlier heartbeat whatever the setting', async () => {
+    // Bug: every turn reads the earlier heartbeats, so a reply to a member carries the persona's past own times.
+    const world = worldWithEarlierHeartbeat();
+    try {
+      const run = await replyRun({
+        world,
+        context: EARLIER_DAY,
+        steps: [{ trigger: { id: 'r2', text: 'καλημέρα', at: TURN_NOW - MIN }, answers: [SAY] }],
+      });
+      const [[request = ''] = []] = run.requests;
+      assert.ok(request.includes('<inner>'), 'the reply request holds its inner block');
+      assert.ok(!request.includes('ΧΘΕΣΙΝΟΣ-ΧΡΟΝΟΣ'), blockOf(request, 'inner'));
     } finally {
       world.close();
     }

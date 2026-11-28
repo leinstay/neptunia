@@ -19,6 +19,9 @@
 // `heartbeat` with the places its calls read, the text of its search calls from the archive of requests and the
 // intentions it set. A diary entry is a row of `diary`. A conversation and their own time carry the memory session's
 // sentence of their stretch when one is stored: of the same place and overlapping its time, or of the same run.
+//
+// A heartbeat's `<my_day>` opens with the persona's heartbeats of earlier days, each as its run's stored sentence, or
+// as what its records say it did when it has none; the caller asks for none on any other turn.
 
 import { handleOf } from '../../behavior/handles.ts';
 import { fill, formatClock, formatDate } from '../../format.ts';
@@ -84,6 +87,9 @@ type DayEvent =
     }
   | { kind: 'diary'; at: number; entry: string | null; made: Made };
 
+/** The persona's own time: one heartbeat run as its event. */
+type Heartbeat = Extract<DayEvent, { kind: 'heartbeat' }>;
+
 /** What a turn that is an event of its own made, counted by skill. */
 type Made = Record<string, number>;
 
@@ -98,10 +104,12 @@ type DayWindow = {
   limit: number;
   /** How many of the newest calls are shown. */
   callLimit: number;
+  /** How many of the newest heartbeats before the start of the day are shown. */
+  earlier: number;
 };
 
-/** The calls of the window and its events, oldest first. */
-type DayRecords = { calls: Array<Call>; events: Array<DayEvent> };
+/** The calls of the window, its events and the heartbeats of earlier days, oldest first. */
+type DayRecords = { calls: Array<Call>; events: Array<DayEvent>; earlier: Array<Heartbeat> };
 
 /** The statements of a connection, prepared once: a day's read asks the same few for each call, line and turn. */
 const statements = new WeakMap<Db, Map<string, ReturnType<Db['prepare']>>>();
@@ -349,15 +357,22 @@ function setBy(rows: ReadonlyArray<Record<string, unknown>>, turnId: string): Ar
   return ids;
 }
 
-/** The ended wake runs of `heartbeat` and `intention_due` that started in the window, over `wake_runs_status`. */
-function runsOf(db: Db, from: number, to: number): Array<{ id: string; kind: string; at: number; inputs: unknown }> {
+/** One ended wake run: its id, its kind, when it started and what its wake carried. */
+type Run = { id: string; kind: string; at: number; inputs: unknown };
+
+/**
+ * The newest `limit` ended wake runs of `kinds` that started between `from` and `to`, newest first, over
+ * `wake_runs_status`; a negative `limit` reads them all.
+ */
+function runsOf(db: Db, window: { from: number; to: number; kinds: ReadonlyArray<string>; limit: number }): Array<Run> {
   return prepared(
     db,
     `SELECT id, kind, started_at, inputs FROM wake_runs
        WHERE status IN ('succeeded', 'failed', 'interrupted') AND started_at >= ? AND started_at <= ?
-         AND kind IN ('heartbeat', 'intention_due')`
+         AND kind IN (${window.kinds.map(() => '?').join(', ')})
+       ORDER BY started_at DESC LIMIT ?`
   )
-    .all(new Date(from).toISOString(), new Date(to).toISOString())
+    .all(new Date(window.from).toISOString(), new Date(window.to).toISOString(), ...window.kinds, window.limit)
     .map((row) => ({
       id: String(row.id),
       kind: String(row.kind),
@@ -367,25 +382,91 @@ function runsOf(db: Db, from: number, to: number): Array<{ id: string; kind: str
 }
 
 /**
- * The persona's newest `window.callLimit` calls since `window.callsFrom` and their events since `window.from`, both up
- * to `window.now` and oldest first (see the file's head). The events are their newest `window.limit` and how many older
- * ones the window holds. A thing made in a diary post's turn or in an intention's turn is counted on that event.
+ * The journal's rows of actions, inner ends and turn starts between `from` and `to`, oldest first, each `seen` when
+ * `where` lets the turn read it and its `extra` parsed once; the readers below take the object.
  */
-function dayRecordsOf(db: Db, ctx: Context, window: DayWindow): DayRecords & { dropped: number } {
-  const { from, callsFrom, now } = window;
-  const where = whereFor(ctx);
-  const all = prepared(
+function journalRows(
+  db: Db,
+  where: { sql: string; params: Array<string> },
+  from: number,
+  to: number
+): Array<Record<string, unknown>> {
+  const rows = prepared(
     db,
     `SELECT at, what, place_id, turn_id, extra, (${where.sql}) AS seen FROM day
        WHERE what IN ('action', 'inner', 'turn.start') AND retired_at IS NULL AND at >= ? AND at <= ?
        ORDER BY at, position`
-  ).all(
-    ...where.params,
-    new Date(Math.min(from, callsFrom) - TURN_REACH_MS).toISOString(),
-    new Date(now).toISOString()
-  );
-  // Each `extra` is parsed once here; the readers below take the object.
-  for (const row of all) row.extra = extraOf(row.extra);
+  ).all(...where.params, new Date(from).toISOString(), new Date(to).toISOString());
+  for (const row of rows) row.extra = extraOf(row.extra);
+  return rows;
+}
+
+/**
+ * What the heartbeat run `runId` did, from the journal's `rows` that hold its calls and its end and `own`, the calls of
+ * those rows: the places its calls read that `ctx` may read, its searches and the intentions it set.
+ */
+function heartbeatRecords(
+  db: Db,
+  ctx: Context,
+  ifaces: () => ReadonlyArray<string>,
+  runId: string,
+  journal: { rows: ReadonlyArray<Record<string, unknown>>; own: ReadonlyArray<Done> }
+): Pick<Heartbeat, 'placeIds' | 'searched' | 'recalled' | 'set'> {
+  const places = journal.own.filter((one) => one.turnId === runId).map((one) => placeOf(db, ctx, ifaces, one));
+  const where = whereFor(ctx);
+  return {
+    placeIds: [...new Set(places.filter((id): id is string => id !== null && visible(db, ctx, id)))],
+    ...queriesOf(db, runId),
+    set: setBy(journal.rows, runId).map((id) => ({ purpose: purposeOf(db, id, where) })),
+  };
+}
+
+/**
+ * The persona's newest `limit` heartbeats that started before `before`, oldest first, each with no sentence yet; the
+ * caller gives them their sentences, and `recordsOf` fills in what one with no stored sentence did.
+ */
+function earlierHeartbeatsOf(db: Db, before: number, limit: number): Array<Heartbeat> {
+  return runsOf(db, { from: 0, to: before - 1, kinds: ['heartbeat'], limit })
+    .reverse()
+    .map((run) => ({
+      kind: 'heartbeat',
+      runId: run.id,
+      what: null,
+      at: run.at,
+      placeIds: [],
+      searched: [],
+      recalled: [],
+      set: [],
+    }));
+}
+
+/**
+ * Fills in what each heartbeat of `earlier` with no sentence did, from the journal's rows of its run: those from its
+ * start up to TURN_REACH_MS after it, which the longest turn ends within.
+ */
+function recordsOf(db: Db, ctx: Context, earlier: ReadonlyArray<Heartbeat>): void {
+  const ifaces = interfacesOf(db);
+  const where = whereFor(ctx);
+  for (const event of earlier) {
+    if (event.what !== null) continue;
+    const rows = journalRows(db, where, event.at, event.at + TURN_REACH_MS).filter(
+      (row) => row.turn_id === event.runId
+    );
+    Object.assign(event, heartbeatRecords(db, ctx, ifaces, event.runId, { rows, own: callsOfRows(db, rows) }));
+  }
+}
+
+/**
+ * The persona's newest `window.callLimit` calls since `window.callsFrom` and their events since `window.from`, both up
+ * to `window.now` and oldest first (see the file's head). The events are their newest `window.limit` and how many older
+ * ones the window holds. A thing made in a diary post's turn or in an intention's turn is counted on that event. The
+ * earlier heartbeats are their newest `window.earlier` that started before `window.callsFrom`, and one read finds the
+ * sentences of these and of the events.
+ */
+function dayRecordsOf(db: Db, ctx: Context, window: DayWindow): DayRecords & { dropped: number } {
+  const { from, callsFrom, now } = window;
+  const where = whereFor(ctx);
+  const all = journalRows(db, where, Math.min(from, callsFrom) - TURN_REACH_MS, now);
   const ifaces = interfacesOf(db);
   // A heartbeat's rows sit in the persona's own place, which a group context may not read; its places are filtered one
   // by one.
@@ -400,19 +481,11 @@ function dayRecordsOf(db: Db, ctx: Context, window: DayWindow): DayRecords & { d
   const events: Array<DayEvent> = [];
   const byRun = new Map<string, Made>();
   const actedBy = new Map<string, Made>();
-  const runs = runsOf(db, from, now);
+  const runs = runsOf(db, { from, to: now, kinds: ['heartbeat', 'intention_due'], limit: -1 });
   for (const run of runs) {
     if (run.kind === 'heartbeat') {
-      const places = own.filter((one) => one.turnId === run.id).map((one) => placeOf(db, ctx, ifaces, one));
-      events.push({
-        kind: 'heartbeat',
-        runId: run.id,
-        what: null,
-        at: run.at,
-        placeIds: [...new Set(places.filter((id): id is string => id !== null && visible(db, ctx, id)))],
-        ...queriesOf(db, run.id),
-        set: setBy(all, run.id).map((id) => ({ purpose: purposeOf(db, id, where) })),
-      });
+      const records = heartbeatRecords(db, ctx, ifaces, run.id, { rows: all, own });
+      events.push({ kind: 'heartbeat', runId: run.id, what: null, at: run.at, ...records });
       continue;
     }
     const sent = sentLinesOf(db, run.id, run.at).filter((line) => visible(db, ctx, line.placeId));
@@ -460,8 +533,10 @@ function dayRecordsOf(db: Db, ctx: Context, window: DayWindow): DayRecords & { d
   events.sort((a, b) => a.at - b.at);
   const dropped = Math.max(0, events.length - window.limit);
   const shown = events.slice(dropped);
-  withSentences(db, whereFor(ctx, 'e'), shown);
-  return { calls, events: shown, dropped };
+  const earlier = earlierHeartbeatsOf(db, callsFrom, window.earlier);
+  withSentences(db, whereFor(ctx, 'e'), [...earlier, ...shown]);
+  recordsOf(db, ctx, earlier);
+  return { calls, earlier, events: shown, dropped };
 }
 
 /** The moment of the persona's newest diary entry `ctx` may read, null before their first. */
@@ -476,12 +551,14 @@ export type JournalReader = Db;
 export type DayLabels = Readonly<Record<string, unknown>>;
 
 /**
- * How many events (`context.myDay.lines`) and calls (`context.calls.lines`) to show, whether the events start at their
- * last diary entry, and the words to write them in.
+ * How many events (`context.myDay.lines`), calls (`context.calls.lines`) and heartbeats of earlier days
+ * (`context.myDay.heartbeats`, 0 on a turn that is no heartbeat) to show, whether the events start at their last diary
+ * entry, and the words to write them in.
  */
 export type DayOptions = {
   events: number;
   calls: number;
+  heartbeats: number;
   sinceLastEntry: boolean;
   labels: { myDay?: DayLabels | null; calls?: DayLabels | null; locale?: string };
 };
@@ -540,6 +617,33 @@ function actedTail(acted: Made, labels: DayLabels): string {
 const aboutTail = (what: string | null, labels: DayLabels): string =>
   what === null ? '' : fill(wordOf(labels, 'about'), { what });
 
+/**
+ * What a heartbeat did in the labels' words: the places it read, its lookups and searches and the intentions it set,
+ * or that it set none.
+ */
+function heartbeatParts(event: Heartbeat, labels: DayLabels, named: (id: string) => string): string {
+  const list = (items: ReadonlyArray<string>): string => items.join(wordOf(labels, 'join'));
+  const queriesPart = (queries: ReadonlyArray<string>, key: string): string =>
+    queries.length > 0
+      ? fill(wordOf(labels, key), { queries: list(queries.map((query) => fill(wordOf(labels, 'query'), { query }))) })
+      : '';
+  const parts = [
+    event.placeIds.length > 0 ? fill(wordOf(labels, 'heartbeatRead'), { places: list(event.placeIds.map(named)) }) : '',
+    queriesPart(event.recalled, 'heartbeatRecalled'),
+    queriesPart(event.searched, 'heartbeatSearched'),
+    event.set.length === 0
+      ? wordOf(labels, 'heartbeatNothing')
+      : list(
+          event.set.map((one) =>
+            one.purpose === null
+              ? wordOf(labels, 'heartbeatSetHidden')
+              : fill(wordOf(labels, 'heartbeatSet'), { purpose: one.purpose })
+          )
+        ),
+  ];
+  return parts.filter(Boolean).join(wordOf(labels, 'partsJoin'));
+}
+
 /** One event as its line in the labels' words. */
 function eventLine(
   event: DayEvent,
@@ -549,10 +653,6 @@ function eventLine(
 ): string {
   const time = clock(event.at);
   const list = (items: ReadonlyArray<string>): string => items.join(wordOf(labels, 'join'));
-  const queriesPart = (queries: ReadonlyArray<string>, key: string): string =>
-    queries.length > 0
-      ? fill(wordOf(labels, key), { queries: list(queries.map((query) => fill(wordOf(labels, 'query'), { query }))) })
-      : '';
   switch (event.kind) {
     case 'conversation': {
       const shown = event.people.slice(0, 3).map((who) => `@${handleOf(who)}`);
@@ -581,26 +681,11 @@ function eventLine(
             : fill(wordOf(labels, 'intentionSilent'), { time, purpose: event.purpose });
       return line + madeTail(event.made, labels) + actedTail(event.acted, labels) + aboutTail(event.what, labels);
     }
-    case 'heartbeat': {
-      const parts = [
-        event.placeIds.length > 0
-          ? fill(wordOf(labels, 'heartbeatRead'), { places: list(event.placeIds.map(named)) })
-          : '',
-        queriesPart(event.recalled, 'heartbeatRecalled'),
-        queriesPart(event.searched, 'heartbeatSearched'),
-        event.set.length === 0
-          ? wordOf(labels, 'heartbeatNothing')
-          : list(
-              event.set.map((one) =>
-                one.purpose === null
-                  ? wordOf(labels, 'heartbeatSetHidden')
-                  : fill(wordOf(labels, 'heartbeatSet'), { purpose: one.purpose })
-              )
-            ),
-      ];
-      const what = parts.filter(Boolean).join(wordOf(labels, 'partsJoin'));
-      return fill(wordOf(labels, 'heartbeat'), { time, what }) + aboutTail(event.what, labels);
-    }
+    case 'heartbeat':
+      return (
+        fill(wordOf(labels, 'heartbeat'), { time, what: heartbeatParts(event, labels, named) }) +
+        aboutTail(event.what, labels)
+      );
     case 'diary':
       return (
         (event.entry === null
@@ -625,7 +710,8 @@ export function dayOf(
 ): Day {
   const eventCap = Math.max(0, Math.floor(options.events) || 0);
   const callCap = Math.max(0, Math.floor(options.calls) || 0);
-  if (eventCap === 0 && callCap === 0) return NO_DAY;
+  const earlierCap = Math.max(0, Math.floor(options.heartbeats) || 0);
+  if (eventCap === 0 && callCap === 0 && earlierCap === 0) return NO_DAY;
   const context = ctx as Context;
   const { myDay, calls: callWords, locale } = options.labels;
   const dayStart = zonedEpoch(zonedDay(now, timezone), 0, 0, timezone);
@@ -637,6 +723,7 @@ export function dayOf(
     made: new Set(Object.keys(thingsOf(myDay))),
     limit: Math.max(eventCap, 1),
     callLimit: callCap,
+    earlier: earlierCap,
   });
   const clock = (at: number): string => formatClock(at, timezone, 'en-GB');
   const date = (at: number): string => formatDate(at, timezone, locale);
@@ -645,13 +732,26 @@ export function dayOf(
   );
   const named = (id: string): string => placeNames(id) ?? wordOf(myDay, 'unnamed');
   const eventLines = eventCap > 0 && myDay ? records.events.map((one) => eventLine(one, myDay, clock, named)) : [];
+  // An earlier heartbeat reads as its stored sentence, else as what its records say it did.
+  const earlierLines = myDay
+    ? records.earlier.map((one) =>
+        fill(wordOf(myDay, 'earlierHeartbeat'), {
+          date: date(one.at),
+          time: clock(one.at),
+          what: one.what ?? heartbeatParts(one, myDay, named),
+        })
+      )
+    : [];
   const header =
     since === null
       ? fill(wordOf(myDay, 'header'), { date: date(now) })
       : fill(wordOf(myDay, 'headerSince'), { date: date(since), time: clock(since) });
   const dropped = records.dropped > 0 ? fill(wordOf(myDay, 'dropped'), { count: records.dropped }) : '';
   return {
-    events: eventLines.length > 0 ? [header, dropped, ...eventLines].filter(Boolean) : [],
+    events: [
+      ...(earlierLines.length > 0 ? [wordOf(myDay, 'earlierHeader'), ...earlierLines] : []),
+      ...(eventLines.length > 0 ? [header, dropped, ...eventLines] : []),
+    ].filter(Boolean),
     calls:
       callCap > 0 && callLines.length > 0
         ? [fill(wordOf(callWords, 'header'), { date: date(now) }), ...callLines].filter(Boolean)
