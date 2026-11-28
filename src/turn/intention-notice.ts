@@ -188,8 +188,15 @@ export function noteShown(state: NoticeState, acts: ReadonlyArray<NoticeAct>): v
 /** A label of `labels.heartbeat.notice`, '' when it is missing. */
 const word = (words: Obj, key: string): string => (typeof words[key] === 'string' ? words[key] : '');
 
-/** How the notice names places and people: a place as the request names it, a person by a handle it holds or not at all. */
-type Names = { placeName: (id: string) => string; personName: (id: string) => string | null };
+/**
+ * How the notice names places, people and lines: a place as the request names it, a person by a handle it holds or not
+ * at all, a line's identity in a stored purpose as the request reads it back (src/turn/request/refs.ts).
+ */
+type Names = {
+  placeName: (id: string) => string;
+  personName: (id: string) => string | null;
+  resolveRef: (text: string) => string;
+};
 
 /**
  * What followed lines of the persona. A group chat says first who answered (`answers` with the people the request
@@ -267,7 +274,7 @@ function actLine(act: NoticeAct, words: Obj, { timezone, names }: { timezone: st
     });
     return `${sent}; ${followText(run.after, words, names)}`;
   });
-  const intention = fill(word(words, 'intention'), { date, state, purpose: act.purpose });
+  const intention = fill(word(words, 'intention'), { date, state, purpose: names.resolveRef(act.purpose) });
   // A closed intention no run names is older than the record of runs, or ended without one: the record says no more.
   const none = word(words, OPEN_STATES.includes(act.status) ? 'notRun' : 'noRunRecorded');
   return [intention, ...(runs.length > 0 ? runs : [none])].join('; ');
@@ -287,19 +294,18 @@ export function noticeText(
     timezone,
     placeName,
     personName,
+    resolveRef,
   }: {
     id: string;
     labels: unknown;
     timezone: string;
-    placeName: (id: string) => string;
-    personName: (id: string) => string | null;
-  }
+  } & Names
 ): string {
   const words = objOf(objOf(labels).heartbeat).notice;
   const table = objOf(words);
   return [
     fill(word(table, 'lead'), { id }),
-    ...acts.map((act) => `- ${actLine(act, table, { timezone, names: { placeName, personName } })}`),
+    ...acts.map((act) => `- ${actLine(act, table, { timezone, names: { placeName, personName, resolveRef } })}`),
     fill(word(table, 'ways'), { id }),
   ].join('\n');
 }

@@ -181,6 +181,8 @@ export type ReaderResult = {
   memoryReads: Array<MemoryRead>;
   /** The lines the numbers of `<recall>` name, for the turn's registry (src/turn/calls.ts#searchHandles). */
   recallRefs: Array<SearchRef>;
+  /** How this request reads a line's identity in a stored text: its `#n` of `<chat>`, else its quote. */
+  resolveRef: (text: string) => string;
 };
 
 /** The window of `<chat>` by line identity (`src:<iface>:<message id>`), each to its `#n`. */
@@ -705,7 +707,8 @@ function offeredOf(given: ReaderInput): Offered {
     ...factItemsOf(given.facts ?? [], labels, handled(given) ? names.entryRefs : null),
   ]);
   return {
-    spatial: [given.spatialText, answersLine(given, names), given.awayText].filter(Boolean).join('\n'),
+    // The wake's line names a due intention by its purpose, which holds the identity of a line it meant.
+    spatial: [resolveRef(given.spatialText), answersLine(given, names), given.awayText].filter(Boolean).join('\n'),
     surroundings: given.surroundingsText(
       handled(given) && given.currentChannelId !== null ? names.places.handleOf(given.currentChannelId) : null,
       directPartnerOf(given, names)
@@ -978,5 +981,6 @@ export function readerRequest(given: ReaderInput): ReaderResult {
       .map((one) => ({ id: one.handleIds[0], names: [one.name ?? ''] })),
     memoryReads: keptMemory.flatMap((one) => [...one.reads]),
     recallRefs: offered.recallRefs,
+    resolveRef: offered.resolveRef,
   };
 }

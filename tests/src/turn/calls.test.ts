@@ -720,6 +720,9 @@ describe('a heartbeat that reads a place', () => {
     assert.deepEqual(run.actions, ['conversation.read:executed:ok', 'intention.set:executed:ok']);
     const [intention] = run.intentions.list({ all: true });
     assert.equal(intention?.purpose, 'reply to src:fake:g0:1 about the garden');
+    // The stored identity reads back as the request reads a line: no request of the turn shows it raw.
+    const [, , afterSet = ''] = run.requests;
+    assert.doesNotMatch(afterSet, /src:fake:/);
   });
 
   test('the identity of an edited line a read printed carries the revision the read showed', async () => {

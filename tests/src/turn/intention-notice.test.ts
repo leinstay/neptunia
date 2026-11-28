@@ -207,6 +207,35 @@ test('a heartbeat intention for a direct chat the persona wrote first in lists t
   }
 });
 
+test('an earlier intention in a notice names the line its purpose meant, with no identity left raw', async () => {
+  // Bug: the notice prints the stored purpose as it is, so the persona reads `src:fake:r1:1` and cannot tell the line.
+  const world = concertWorld();
+  const record = {
+    id: 'h2',
+    purpose: `${CONCERT} reply to src:fake:r1:1`,
+    status: 'done',
+    createdAt: TURN_NOW - 3 * DAY,
+    origin: 'heartbeat',
+  };
+  writeIntentions(world.db, { op: 'archive', records: [record] }, new Date(TURN_NOW).toISOString());
+  try {
+    const run = await serviceTurn({
+      wake: serviceWake('heartbeat'),
+      answers: [toolAnswer(THINK, [call('intention.set', { due: '1h', text: `${CONCERT} ξανά` })]), '<skip/>'],
+      chat: null,
+      world,
+      embedNotice: embedder(),
+    });
+    assert.deepEqual(run.actions, ['intention.set:refused:intention-notice']);
+    const second = run.requests[1] ?? '';
+    const line = second.split('\n').find((one) => one.includes(`${CONCERT} reply to`)) ?? '';
+    assert.ok(line.includes('ΓΡΑΜΜΗ-ΤΟΥ-ΓΕΝΙΚΑ'), line);
+    assert.doesNotMatch(second, /src:fake:/);
+  } finally {
+    world.close();
+  }
+});
+
 test('in shadow mode the first call reads the notice and the confirming call is proposed', async () => {
   // Bug: shadow proposes the first call before the check, so the simulator never sees the notice a live turn reads.
   const run = await heartbeat(
@@ -244,7 +273,14 @@ test('an intention set in a chat turn near the same post is saved with no notice
 function noRunNotice(status: string): string {
   const act: PastAct = { kind: 'intention', id: 'i1', score: 0.9, at: TURN_NOW, status, purpose: 'Π', runs: [] };
   const labels = { heartbeat: { notice: { intention: '{state}', notRun: 'NOT-YET', noRunRecorded: 'NO-RECORD' } } };
-  return noticeText([act], { id: 'notice-1', labels, timezone: 'UTC', placeName: (id) => id, personName: () => null });
+  return noticeText([act], {
+    id: 'notice-1',
+    labels,
+    timezone: 'UTC',
+    placeName: (id) => id,
+    personName: () => null,
+    resolveRef: (text) => text,
+  });
 }
 
 test('a closed intention no run names says the record holds no turn, and an open one that it is not carried out yet', () => {
@@ -275,6 +311,7 @@ function runsNotice(runs: Array<PastRun>): string {
     timezone: 'UTC',
     placeName: (id) => id,
     personName: () => null,
+    resolveRef: (text) => text,
   });
 }
 

@@ -160,7 +160,7 @@ function withPlaceNamed(args: Record<string, unknown>, refs: RequestRefs | null)
 }
 
 /** The skills whose `text` is stored as a record of the persona: an intention made or changed. */
-const STORED_TEXT_SKILLS: ReadonlyArray<string> = ['intention.set', 'intention.update'];
+export const STORED_TEXT_SKILLS: ReadonlyArray<string> = ['intention.set', 'intention.update'];
 /**
  * An `intention.set` whose purpose holds a `#n` that names no line of the turn: refused with those numbers (`{numbers}`),
  * since storing the purpose would cut them (src/turn/handles.ts) and the intention would lose the line it meant. Null
@@ -224,6 +224,8 @@ export type CallsDraft = NonNullable<Parameters<JournalNotes['journalOp']>[0]> &
     frameRefs?: PostRefs | null;
     /** The request's people and places for the rest of the turn (src/behavior/handles.ts#handleBook). */
     requestRefs?: RequestRefs | null;
+    /** How the request reads a line's identity in a stored text back (src/turn/request/refs.ts#refResolverOf). */
+    resolveRef?: ((text: string) => string) | null;
     /** The persona's skills the tools array offered, name to the version offered (src/turn/phases/request/build.ts). */
     offeredSkills?: Map<string, string>;
     /** The skills the persona read in this turn, each as first read: a second call answers from here. */
@@ -480,6 +482,8 @@ export function createSkillCalls(ctx: SkillCallsContext): SkillCalls {
         const handle = refs ? refs.personHandle(key) : null;
         return handle !== null && refs?.targets.has(handle) ? `@${handle}` : null;
       },
+      // A purpose's line as `<intentions>` of the request reads it: its `#n` there, else its quote.
+      resolveRef: draft.resolveRef ?? ((text) => text),
     });
     return { plan: planned, answer: { status: 'refused', code: CODE.INTENTION_NOTICE, data: { text } } };
   }

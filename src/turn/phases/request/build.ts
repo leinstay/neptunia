@@ -1162,6 +1162,8 @@ export async function buildTurnRequest(
   // The persona's `@handle` in a post, a read's authors and its places take the request's names for the rest of the
   // turn.
   draft.requestRefs = request.refs ?? null;
+  // A call's answer that prints a stored purpose reads its lines as the request does (src/turn/intention-notice.ts).
+  draft.resolveRef = request.resolveRef ?? null;
   // Every number of the request in the turn's one registry, so a reference in the persona's stored words reads back.
   if (draft.handles)
     registerHandles(draft.handles, request, history, {

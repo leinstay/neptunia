@@ -1446,5 +1446,18 @@ describe('an intention whose purpose names a line of its chat', () => {
     assert.equal(sends.length, 1);
     const [, content] = (sends[0]?.args ?? []) as [unknown, { replyTo?: { messageId?: string } } | undefined];
     assert.equal(content?.replyTo?.messageId, 'r1', 'the reply goes to the platform message of the line');
+    // The step after the post names the intention still open by its purpose, read as the request reads it.
+    assert.equal(run.requests.length, 2);
+    for (const request of run.requests) assert.doesNotMatch(request, /src:fake:/);
+  });
+
+  test('the line that says the intention is due names the line by its number, and no identity reaches the request', async () => {
+    // Bug: `<spatial_awareness>` prints the stored purpose as it is, so the persona reads `src:fake:r1:1`.
+    const run = await dueInRoom(OWN_LINE_PURPOSE, ['<skip/>']);
+    const [request = ''] = run.requests;
+    const shown = /^(#\d+) .*ΓΡΑΜΜΗ-ΤΟΥ-ΓΕΝΙΚΑ/m.exec(blockOf(request, 'chat'))?.[1] ?? '#0';
+    const spatial = blockOf(request, 'spatial_awareness');
+    assert.ok(spatial.includes(`reply to ${shown} about the room`), spatial);
+    assert.doesNotMatch(request, /src:fake:/);
   });
 });
