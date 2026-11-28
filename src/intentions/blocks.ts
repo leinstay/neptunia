@@ -53,6 +53,26 @@ function part(l: Untyped, key: string, values: Record<string, unknown>): string 
 }
 
 /**
+ * The pieces of a line that say where an intention goes: `ownTurn` with the place its own turn runs in, or
+ * `ownTurnNowhere` when that turn runs in no place, and `destination`. An open intention with a due time gets a wake of
+ * its own then (src/intentions/model.ts#dueList), once per due time, so `ownTurn` is '' unless that turn is `ahead`. A
+ * destination that `ownTurn` names is '' beside it.
+ */
+function ownTurnOf(
+  record: Intention,
+  l: Untyped,
+  place: (id: string) => string,
+  ahead: boolean
+): { ownTurn: string; destination: string } {
+  const destination = record.destination ? part(l, 'destination', { channel: place(record.destination) }) : '';
+  if (!ahead || !isFiniteNumber(record.dueAt)) return { ownTurn: '', destination };
+  const { placeId } = ownTurnPlaceOf(record);
+  if (placeId === null) return { ownTurn: part(l, 'ownTurnNowhere', {}), destination };
+  const ownTurn = part(l, 'ownTurn', { place: place(placeId) });
+  return { ownTurn, destination: ownTurn && record.destination === placeId ? '' : destination };
+}
+
+/**
  * One active intention's line: its own, then its due time and recurrence (or, with neither a
  * due time, a wait nor an attention, the no-date part with its expiry), its own turn's place outside that turn, its
  * attention, its wait, its outcome or note, its destination, and its expiry when that is within `noticeMs` of `now`.
@@ -76,14 +96,8 @@ function activeLine(
   }
   if (typeof record.every?.period === 'string' && record.every.period)
     pieces.push(part(l, 'every', { period: record.every.period }));
-  // An open intention with a due time gets a wake of its own then (src/intentions/model.ts#dueList), in the place
-  // its turn runs in, once per due time; a turn that wake is not for says so until it ran, and a place it names needs
-  // no destination beside it.
-  const ownPlace = isFiniteNumber(record.dueAt) && isOwnTurnAhead ? ownTurnPlaceOf(record).placeId : undefined;
-  let ownTurn = '';
-  if (ownPlace) ownTurn = part(l, 'ownTurn', { place: place(ownPlace) });
-  else if (ownPlace === null) ownTurn = part(l, 'ownTurnNowhere', {});
-  pieces.push(ownTurn);
+  const own = ownTurnOf(record, l, place, isOwnTurnAhead);
+  pieces.push(own.ownTurn);
   if (record.attend?.place) {
     const attend = record.attend;
     pieces.push(
@@ -105,8 +119,7 @@ function activeLine(
     pieces.push(part(l, 'outcome', { errand: record.outcome.errandId, state: record.outcome.state }));
   else if (record.note && typeof l.notes?.[record.note] === 'string')
     pieces.push(fill(l.notes[record.note], { errand: record.lastErrandId ?? '' }));
-  if (record.destination && !(ownTurn && record.destination === ownPlace))
-    pieces.push(part(l, 'destination', { channel: place(record.destination) }));
+  pieces.push(own.destination);
   if (!noDue && isFiniteNumber(record.expiresAt) && isFiniteNumber(now) && record.expiresAt - now <= noticeMs)
     pieces.push(part(l, 'expiresSoon', { when: when(record.expiresAt, timezone, locale) }));
   return pieces.filter(Boolean).join(' · ');
