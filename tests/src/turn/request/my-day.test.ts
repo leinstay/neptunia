@@ -792,12 +792,12 @@ test("a heartbeat's day opens with an earlier heartbeat and its sentence under i
     s.sentence('hb-old', before, before + MIN, 'ΔΙΑΒΑΣΑ-ΤΟ-ΚΑΦΕ');
     s.personaLine(CAFE, at(10, 0));
   });
-  const day = w.day(internalContext(), { heartbeats: 40 });
-  assert.equal(day.events[0], labels.myDay.earlierHeader, day.events.join('\n'));
-  assert.equal(day.events[1], earlierLine(before, 'ΔΙΑΒΑΣΑ-ΤΟ-ΚΑΦΕ'), day.events.join('\n'));
-  assert.equal(day.events[2], fill(String(labels.myDay.header), { date: formatDate(NOW, TZ, labels.locale) }));
-  assert.ok(day.events[3]?.includes('café'), day.events.join('\n'));
-  assert.equal(day.events.length, 4, day.events.join('\n'));
+  const lines = w.day(internalContext(), { heartbeats: 40 }).events;
+  assert.equal(lines[0], labels.myDay.earlierHeader, lines.join('\n'));
+  assert.equal(lines[1], earlierLine(before, 'ΔΙΑΒΑΣΑ-ΤΟ-ΚΑΦΕ'), lines.join('\n'));
+  assert.equal(lines[2], fill(String(labels.myDay.header), { date: formatDate(NOW, TZ, labels.locale) }));
+  assert.ok(lines[3]?.includes('café'), lines.join('\n'));
+  assert.equal(lines.length, 4, lines.join('\n'));
 });
 
 test('the newest earlier heartbeats of the setting are kept, oldest first, and none of today among them', () => {

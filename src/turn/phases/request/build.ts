@@ -174,10 +174,12 @@ function dayParts(
     config: Prepared['config'];
     prompts: Prepared['prompts'];
     now: number;
+    /** The kind of the wake an inner turn runs for, null for a turn no wake started. */
+    wakeKind: string | null;
   },
   sinceLastEntry: boolean
 ): { myDay: Array<string> | null; calls: Array<string> | null } {
-  const { draft, channel, config, prompts, now } = turn;
+  const { draft, channel, config, prompts, now, wakeKind } = turn;
   const settings = config.context;
   const memoryContext = ctx.turnContextOf(draft, channel);
   if (!ctx.day || !memoryContext) return { myDay: null, calls: null };
@@ -186,7 +188,7 @@ function dayParts(
     const day = ctx.day(memoryContext, now, String(config.bot?.timezone ?? 'UTC'), {
       events: settings?.myDay?.lines ?? 0,
       calls: settings?.calls?.lines ?? 0,
-      heartbeats: draft.inner?.wake?.kind === 'heartbeat' ? (settings?.myDay?.heartbeats ?? 0) : 0,
+      heartbeats: wakeKind === 'heartbeat' ? (settings?.myDay?.heartbeats ?? 0) : 0,
       sinceLastEntry,
       labels: {
         myDay: (labels?.myDay as Readonly<Record<string, unknown>> | undefined) ?? null,
@@ -1142,7 +1144,7 @@ export async function buildTurnRequest(
     // The persona's one previous think: the latest finished turn tied to this place within the window (an inner turn imports none).
     previousThink: earlierThinkFor({ channel, isDm, draft, mode: finalMode }),
     // `<my_day>` and `<calls>`: the persona's day under this turn's context, a diary post's since their last entry.
-    ...dayParts(ctx, { draft, channel, config, prompts, now }, finalMode === 'diary'),
+    ...dayParts(ctx, { draft, channel, config, prompts, now, wakeKind }, finalMode === 'diary'),
     // The call marks, put among the lines of `<chat>` by time.
     callMarks,
     // The owner's rules, read now (src/memory/store-rules.ts).
