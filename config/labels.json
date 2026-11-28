@@ -603,6 +603,8 @@
       "feedbackItem": "- {fact}",
       "feedback": {
         "callFailed": "Your {skill} call ended {status} ({code}). {text}",
+        "callFailedSend": "Your {skill} call in {place} ended {status}: {why}. It said: \"{said}\"{reply}",
+        "callFailedReply": ", in reply to {target}",
         "doneWithoutDelivery": "You marked intention {id} done ({purpose}), but no post, picture or errand went through that turn",
         "loopCut": "Your loop hit its {cut} bound after {steps} steps and dropped {dropped} calls",
         "wakeDropped": "Your {kind} wake for intention {id} ({purpose}) did not run: {code}, {why}",
@@ -785,6 +787,7 @@
           "skill-missing": "the files of that skill version are gone, so nothing ran",
           "no-result": "nothing came back",
           "send-failed": "the message did not go out",
+          "reply-gone": "the message you replied to is gone",
           "diary-mirror": "this place is your diary's mirror, and only your diary posts there",
           "refused": "the request was refused",
           "image-cap": "the picture limit is used up",

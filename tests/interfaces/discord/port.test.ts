@@ -61,8 +61,34 @@ test('send: a reply keeps its reference and pings nobody', async () => {
   // Bug: the port lets Discord ping the replied author, so the author the persona answers gets a notification.
   const sent: Array<Payload> = [];
   await portOver(sent).send(chat, { text: 'yes', replyTo });
-  assert.deepEqual(sent[0]?.reply, { messageReference: 'm0', failIfNotExists: false });
+  // Changed: a reply to a message that is gone fails rather than posting as a plain line, so the reference asks
+  // Discord to refuse it (`fail_if_not_exists`).
+  assert.deepEqual(sent[0]?.reply, { messageReference: 'm0', failIfNotExists: true });
   assert.deepEqual(sent[0]?.allowedMentions, NOBODY);
+});
+
+/** A port whose channel refuses every send with `err`. */
+function refusingPort(err: Error) {
+  const channel = { id: 'c1', send: () => Promise.reject(err) };
+  return createDiscordAdapter({ client: { user: { id: 'self' }, channels: { cache: new Map([['c1', channel]]) } } });
+}
+
+/** Discord's refusal of a form body (code 50035) with `errors` under the field they name, as discord.js throws it. */
+function formRefusal(errors: Record<string, unknown>): Error {
+  const rawError = { code: 50035, message: 'Invalid Form Body', errors };
+  return Object.assign(new Error('Invalid Form Body'), { status: 400, code: 50035, rawError });
+}
+
+test('send: a reply to a message that is gone fails with the reason that says so', async () => {
+  // Bug: the port reports a bare 400, so the persona never learns the message they answered is gone.
+  const gone = formRefusal({
+    message_reference: { _errors: [{ code: 'MESSAGE_REFERENCE_UNKNOWN_MESSAGE', message: 'Unknown message' }] },
+  });
+  const result = await refusingPort(gone).send(chat, { text: 'yes', replyTo });
+  assert.deepEqual([result.status, result.error?.code], ['failed', 'reply-gone']);
+  // Another field's refusal keeps the status code.
+  const other = formRefusal({ content: { _errors: [{ code: 'BASE_TYPE_MAX_LENGTH', message: 'too long' }] } });
+  assert.equal((await refusingPort(other).send(chat, { text: 'yes', replyTo })).error?.code, 'http-400');
 });
 
 test("send: a member the persona's text names is not pinged and the mention text stays as written", async () => {
