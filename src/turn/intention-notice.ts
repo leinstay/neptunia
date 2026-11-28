@@ -1,11 +1,13 @@
 // The notice a heartbeat's `intention.set` reads before the intention is saved (docs/inner-life.md "Heartbeat"): the
 // purpose is compared with what the persona already did, their own posted lines by their stored vectors and their
 // intentions of the newest `OWN_INTENTIONS` by vectors made in the same embedding request as the purpose's, and the
-// acts that lie near it come back as evidence (src/memory/db/past-acts.ts). `checkPurpose` finds them, `noticeText`
+// acts that lie near it come back as evidence (src/memory/db/past-acts.ts). A posted line that holds a link of the
+// purpose's lies near at any cosine. `checkPurpose` finds them, `noticeText`
 // words them from `labels.heartbeat.notice`. The skill calls of a turn (src/turn/skill-calls.ts) run both and keep the state of a turn's
 // notices on its draft. Every vector a turn embedded is kept in its memo, so a changed purpose embeds itself alone.
 
 import { fill, formatDay } from '../format.ts';
+import { linksOf } from '../memory/clamp.ts';
 import type { FirstLines, Follow, OwnIntention, PastAct, PastRun } from '../memory/db/past-acts.ts';
 import { objOf } from '../tools/types.ts';
 import type { Obj } from '../tools/types.ts';
@@ -37,6 +39,7 @@ export type NoticeReads = {
     intentionScores: ReadonlyMap<string, number>;
     nearIntention: number;
     nearLine: number;
+    links: ReadonlyArray<string>;
     limit: number;
     now: number;
   }) => Array<PastAct>;
@@ -106,8 +109,8 @@ async function embedInTime(embed: EmbedTexts, texts: Array<string>) {
 
 /**
  * The items of a notice, leaving out those a notice of this turn showed: first the times the persona wrote first in the
- * direct chat `placeId` names within `firstLineDays`, which needs no embedding, then the acts near `purpose`, nearest first, at
- * most NOTICE_ITEMS in all. The purpose and every intention of the window the memo lacks go in one embedding request.
+ * direct chat `placeId` names within `firstLineDays`, which needs no embedding, then the posted lines that hold a link
+ * of `purpose`, then the acts near it, nearest first, at most NOTICE_ITEMS in all. The purpose and every intention of the window the memo lacks go in one embedding request.
  */
 export async function checkPurpose({
   purpose,
@@ -170,6 +173,7 @@ export async function checkPurpose({
       intentionScores,
       nearIntention: NEAR_INTENTION,
       nearLine: NEAR_LINE,
+      links: linksOf(purpose),
       limit: NOTICE_ITEMS + state.shown.size,
       now,
     });

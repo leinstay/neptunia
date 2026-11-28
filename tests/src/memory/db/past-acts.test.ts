@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { firstLinesOf, ownIntentionsOf, pastActsOf } from '../../../../src/memory/db/past-acts.ts';
 import type { PastAct } from '../../../../src/memory/db/past-acts.ts';
+import type { Db } from '../../../../src/memory/db/types.ts';
 import { writeIntentions } from '../../../../src/memory/db/intentions-write.ts';
 import { finishRun, startRun } from '../../../../src/memory/db/wakes.ts';
 import { quantize } from '../../../../src/memory/vectors.ts';
@@ -184,18 +185,107 @@ function answer(world: World, id: string, place: string, to: string, at: number)
   world.db.prepare('UPDATE sources SET reply_to = ? WHERE id = ?').run(to, id);
 }
 
-/** The acts near `vector` with the given scores of the persona's intentions. */
-function actsOf(world: World, scores: Record<string, number>): Array<PastAct> {
-  return pastActsOf(world.db, {
+/** The acts near `vector` with the given scores of the persona's intentions, and the lines that hold one of `links`. */
+function actsOf(
+  world: World,
+  scores: Record<string, number>,
+  links: ReadonlyArray<string> = [],
+  db: Db = world.db
+): Array<PastAct> {
+  return pastActsOf(db, {
     vector: NEAR,
     model: MODEL,
     intentionScores: new Map(Object.entries(scores)),
     nearIntention: 0.65,
     nearLine: 0.7,
+    links,
     limit: 10,
     now: TURN_NOW,
   });
 }
+
+const VIDEO = 'https://video.example/watch?v=Αβγ12';
+
+/** A line of the persona's in the room with `text`, ten days old, its vector far from the purpose's. */
+function linkLine(world: World, id: string, text: string, vector: ReadonlyArray<number> = FAR): void {
+  addLine(world.db, { id, iface: 'fake', place: ROOM, author: 'self', text, at: iso(TURN_NOW - 10 * DAY), turn: null });
+  addVector(world, id, TURN_NOW - 10 * DAY, vector);
+}
+
+test("a line of the persona's that holds the purpose's link is an item, first, when its vector is far", () => {
+  // Bug: a repost of the same link is found by meaning alone, and a short line that is mostly a link misses the limit.
+  const world = pastWorld();
+  linkLine(world, 'v1', `ΔΕΙΤΕ ${VIDEO}`);
+  try {
+    const ids = actsOf(world, {}, [VIDEO]).map((one) => one.id);
+    assert.equal(ids[0], 'v1', ids.join(' '));
+  } finally {
+    world.close();
+  }
+});
+
+test('a link a full stop or a closing bracket ends in the line still matches', () => {
+  // Bug: the punctuation that closes the sentence is read as part of the link, so the line never matches.
+  const world = pastWorld();
+  linkLine(world, 'v2', `ΤΟ ΕΙΔΑΤΕ; ${VIDEO}.`);
+  linkLine(world, 'v3', `(ΕΔΩ: ${VIDEO})`);
+  try {
+    const ids = actsOf(world, {}, [VIDEO]).map((one) => one.id);
+    assert.ok(ids.includes('v2') && ids.includes('v3'), ids.join(' '));
+  } finally {
+    world.close();
+  }
+});
+
+test('a line that holds another link of the same site, a longer one included, is not found by the link', () => {
+  // Bug: the link is matched as a part of a text, so a link it begins or a link of the same site reads as the same.
+  const world = pastWorld();
+  linkLine(world, 'v4', `${VIDEO}7`);
+  linkLine(world, 'v5', 'https://video.example/watch?v=Δεζ34');
+  try {
+    const ids = actsOf(world, {}, [VIDEO]).map((one) => one.id);
+    assert.ok(!ids.includes('v4') && !ids.includes('v5'), ids.join(' '));
+  } finally {
+    world.close();
+  }
+});
+
+test('a line found by its link and by its vector is one item', () => {
+  // Bug: the two reads are joined as they come, so the same post is listed twice and takes two places of the notice.
+  const world = pastWorld();
+  linkLine(world, 'v6', VIDEO, NEAR);
+  try {
+    const ids = actsOf(world, {}, [VIDEO]).map((one) => one.id);
+    assert.equal(ids.filter((id) => id === 'v6').length, 1, ids.join(' '));
+    assert.equal(ids[0], 'v6', ids.join(' '));
+  } finally {
+    world.close();
+  }
+});
+
+test('a purpose with no link reads no line by a link', () => {
+  // Bug: every check searches the text of the whole record for links, a read the purpose gives no reason for.
+  const world = pastWorld();
+  linkLine(world, 'v7', VIDEO);
+  const read: Array<string> = [];
+  const db: Db = {
+    prepare: (sql) => {
+      read.push(sql);
+      return world.db.prepare(sql);
+    },
+    exec: (sql) => world.db.exec(sql),
+  };
+  try {
+    const ids = actsOf(world, {}, [], db).map((one) => one.id);
+    assert.ok(!ids.includes('v7'), ids.join(' '));
+    assert.deepEqual(
+      read.filter((sql) => sql.includes('sources_tri')),
+      []
+    );
+  } finally {
+    world.close();
+  }
+});
 
 test("the persona's near line comes with how many lines people wrote in its place within a day after it and how many answer it", () => {
   // Bug: the record reads the persona's line and nothing of what followed, or counts a busy chat's every line as an answer.
