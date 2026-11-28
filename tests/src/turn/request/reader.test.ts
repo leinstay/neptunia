@@ -1396,3 +1396,55 @@ describe('the tail lines of a reply turn', () => {
     }
   });
 });
+
+// A heartbeat stores a purpose that names a line by its identity; about a minute later the intention's turn runs in the
+// line's own chat, whose window shows it.
+const OWN_LINE_PURPOSE = 'reply to src:fake:r1:1 about the room';
+
+/** One intention turn in the room `c1`, due now, whose purpose is `purpose`, answered by `answers`. */
+async function dueInRoom(purpose: string, answers: ServiceTurnSpec['answers']) {
+  const due = { id: '' };
+  return serviceTurn({
+    wake: () =>
+      serviceWake('intention_due', {
+        items: [{ kind: 'intention_due', reason: 'due', intentionIds: [due.id], errandId: null }],
+        intentions: [{ id: due.id, purpose, dueAt: TURN_NOW - 60_000 }],
+        chainId: due.id,
+      }),
+    answers,
+    chat: { iface: 'fake', chatId: 'c1' },
+    // The drain names the intention's destination as the turn's current channel.
+    currentChannel: 'c1',
+    seed: (service) => {
+      const made = service.set({ purpose, dueAt: TURN_NOW - 60_000, destination: 'c1', by: 'persona' }) as {
+        intention?: { id: string };
+      };
+      due.id = made.intention?.id ?? '';
+    },
+  });
+}
+
+describe('an intention whose purpose names a line of its chat', () => {
+  before(() => useIface('fake'));
+  after(() => useIface('discord'));
+
+  test("<intentions> names the line by its number in <chat>, and a reply to that number goes to the line's message", async () => {
+    // Bug: the purpose reads as a quote, or the number it shows names another line, so the persona answers the wrong one.
+    let shown = '#0';
+    let inner = '';
+    const run = await dueInRoom(OWN_LINE_PURPOSE, [
+      (request: string) => {
+        shown = /^(#\d+) .*ΓΡΑΜΜΗ-ΤΟΥ-ΓΕΝΙΚΑ/m.exec(blockOf(request, 'chat'))?.[1] ?? '#0';
+        inner = blockOf(request, 'inner');
+        return `<think>STEP 4. So: answer.</think><msg reply="${shown}">ναι</msg>`;
+      },
+      '<skip/>',
+    ]);
+    assert.notEqual(shown, '#0', 'the chat shows the line with a number');
+    assert.ok(inner.includes(`reply to ${shown} about the room`), inner);
+    const sends = run.port.calls.filter((one) => one.op === 'send');
+    assert.equal(sends.length, 1);
+    const [, content] = (sends[0]?.args ?? []) as [unknown, { replyTo?: { messageId?: string } } | undefined];
+    assert.equal(content?.replyTo?.messageId, 'r1', 'the reply goes to the platform message of the line');
+  });
+});
