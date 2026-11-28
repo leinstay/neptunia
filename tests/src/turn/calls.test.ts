@@ -690,6 +690,33 @@ describe('a reply turn after a restart', () => {
     assert.equal(countOf(result, GARDEN.eleni), 1, result);
     assert.equal(countOf(result, GARDEN.persona), 0, 'the call read the line the number names and no other');
   });
+
+  test("a number of <recall> after a restart keeps its line in the persona's stored think", async () => {
+    // Bug: the journal keeps a read's line without what names it in a stored text, so after a restart the number
+    // `<recall>` shows is cut from the think and the next turn has no line to go back to.
+    const mind = serviceWorld();
+    try {
+      const [, , third = []] = await replyLives({
+        mind,
+        restartBefore: 1,
+        steps: [
+          { trigger: { id: 'r2', text: 'τι γράφουν στον κήπο;', at: TURN_NOW - 4 * MIN }, answers: [READ_GARDEN, SAY] },
+          {
+            trigger: { id: 'r3', text: 'τι είπε η Ελένη;', at: TURN_NOW - 3 * MIN },
+            answers: [
+              (request: string) =>
+                `<think>STEP 4. So: answer ${numberOf(blockOf(request, 'recall'), GARDEN.eleni) ?? '#0'} later.</think><msg>γεια</msg>`,
+            ],
+          },
+          { trigger: { id: 'r4', text: 'λοιπόν;', at: TURN_NOW - MIN }, answers: [SAY] },
+        ],
+      });
+      const think = blockOf(third[0] ?? '', 'previous_think');
+      assert.ok(think.includes(GARDEN.eleni), think);
+    } finally {
+      mind.close();
+    }
+  });
 });
 
 // A heartbeat has no `<chat>`: the numbers it sees are those its reads print.

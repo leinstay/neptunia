@@ -642,6 +642,8 @@ export function lineIdentities(lines: ReadonlyArray<SearchRef>): Array<SearchRef
       ...(ref.authorId !== undefined ? { authorId: ref.authorId } : {}),
       ...(ref.self !== undefined ? { self: ref.self } : {}),
       ...(ref.deleted === true ? { deleted: true } : {}),
+      // A read's line, so a restored number still names it in a stored text.
+      ...(ref.read ? { read: { iface: ref.read.iface, revision: ref.read.revision } } : {}),
       ...(stored
         ? {
             stored: {

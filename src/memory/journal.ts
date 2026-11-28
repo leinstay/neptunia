@@ -468,7 +468,8 @@ function storedOfKept(value: unknown): object | null {
 
 /**
  * The lines a closing line kept for its lookup's numbers (src/turn/calls.ts#lineIdentities), each as the turn's registry
- * holds a line: its number, message id, place, author, whether it is the persona's or deleted, and its stored source. A
+ * holds a line: its number, message id, place, author, whether it is the persona's or deleted, the interface and
+ * revision of a read's line, and its stored source. A
  * line with no whole number or no id is left out.
  */
 function keptLines(value: unknown): Array<object> {
@@ -478,6 +479,11 @@ function keptLines(value: unknown): Array<object> {
     const id = line.id;
     if (typeof id !== 'string' && !isFiniteNumber(id)) return [];
     const stored = storedOfKept(line.stored);
+    const read = isObject(line.read) ? line.read : null;
+    const readKept =
+      read !== null && typeof read.iface === 'string' && isIntegerNumber(read.revision) && read.revision > 0
+        ? { read: { iface: read.iface, revision: read.revision } }
+        : {};
     return [
       {
         n: line.n,
@@ -486,6 +492,7 @@ function keptLines(value: unknown): Array<object> {
         ...(line.authorId !== undefined ? { authorId: textOrNull(line.authorId) } : {}),
         ...(typeof line.self === 'boolean' ? { self: line.self } : {}),
         ...(line.deleted === true ? { deleted: true } : {}),
+        ...readKept,
         ...(stored ? { stored } : {}),
       },
     ];
