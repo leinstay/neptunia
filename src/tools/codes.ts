@@ -167,6 +167,8 @@ export const CATALOGUE = Object.freeze({
   'gif-failed': skill('partial'),
   'no-result': skill('failed'),
   'send-failed': skill('failed'),
+  // A reply the platform refused because the message it answers is gone (interfaces/discord/port.ts).
+  'reply-gone': skill('failed'),
   'link-closed': skill('unknown'),
   // A post with files to the command line chat while no chat is open (src/interface/cli-chat.ts).
   'chat-closed': skill('failed'),

@@ -66,6 +66,7 @@ import { roleModel } from '../llm/roles.ts';
 import type { FindMeaning, FindMeaningSource, FindMemoEntry } from '../memory/db/graph-find.ts';
 import { lookupsOfRecords, seedsOfRecords } from '../memory/journal.ts';
 import type { FrameReads } from '../memory/db/frame-reads.ts';
+import { deliveryOf } from '../memory/db/wake-queue.ts';
 import type { Db } from '../memory/db/types.ts';
 import type { Context } from '../memory/db/scope.ts';
 import { runAttempt } from '../turn/phases/attempt.ts';
@@ -338,6 +339,15 @@ export function createTurnRunner({
         return dayOf(db, context, placed, now, timezone, options);
       }
     : null;
+  // How a send a wake turn held ended, from its delivery row (src/behavior/inner/deliveries.ts writes it); nothing to
+  // read while the database is closed.
+  const heldOutcome = (key: string): { status: 'failed' | 'unknown'; code: string | null } | null => {
+    const db = journalDb ? (journalDb() as Db | null) : null;
+    const delivery = db ? deliveryOf({ db }, key) : null;
+    if (delivery?.state !== 'failed' && delivery?.state !== 'unknown') return null;
+    const code: unknown = Reflect.get(Object(delivery.receipt), 'code');
+    return { status: delivery.state, code: typeof code === 'string' && code ? code : null };
+  };
   // The reads of a framed request beside the persona's day: the graph reader, their lines elsewhere, a line by its id.
   const frameReads: FrameReads | null = journalDb
     ? frameReadsOver(
@@ -466,6 +476,7 @@ export function createTurnRunner({
     postedFromLinks,
     thinks,
     readOffPeriods,
+    heldOutcome,
     liveChannelName,
   });
   // A post answering a trigger also anchors the lookups that trigger anchors, so a reply to the post keeps them.

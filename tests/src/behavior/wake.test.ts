@@ -316,6 +316,30 @@ test('feedbackFactText: a memoryFailed fact names the code and how many lines wa
   assert.equal(feedbackFactText({ kind: 'interrupted', wake: 'review', done: 'x' }, { feedback: {} }), '');
 });
 
+test('feedbackFactText: a send that did not go out names its chat, its words, the line it answered and why', () => {
+  // Catches: the fact says only the skill and the code, and the persona sends the same reply again in new words.
+  const send = {
+    kind: 'callFailed',
+    skill: 'message.create',
+    status: 'failed',
+    code: 'reply-gone',
+    chatId: 'c7',
+    iface: 'fake',
+    said: 'καλή\nμέρα',
+    replyTo: 'src:fake:m3:1',
+  };
+  const placeOf = (chatId: string, iface: string | null) => `<${iface ?? ''}/${chatId}>`;
+  assert.equal(
+    feedbackFactText(send, labels.wake, { labels, placeOf }),
+    'send message.create in <fake/c7> failed: the replied message is gone; said "καλή μέρα" replying to src:fake:m3:1'
+  );
+  // A code with no words is said as the code, and a post that answered nothing has no reply part.
+  assert.equal(
+    feedbackFactText({ ...send, code: 'http-418', replyTo: null }, labels.wake, { labels, placeOf }),
+    'send message.create in <fake/c7> failed: http-418; said "καλή μέρα"'
+  );
+});
+
 // ---- the shipped layer --------------------------------------------------------
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -354,6 +378,16 @@ const NOW = Date.UTC(2026, 9, 5, 12, 0, 0);
 test('shipped labels: every kind of fact the persona can be told is worded, with no placeholder left unfilled, and the dropped-calls line takes its count and cause', () => {
   const facts = [
     { kind: 'callFailed', skill: 'web.search', status: 'failed', code: 'error', text: 'the page is gone' },
+    {
+      kind: 'callFailed',
+      skill: 'message.create',
+      status: 'failed',
+      code: 'http-400',
+      chatId: 'c1',
+      iface: 'discord',
+      said: 'hi',
+      replyTo: 'src:discord:m1:1',
+    },
     { kind: 'doneWithoutDelivery', intentionId: 'i1', purpose: 'say hi' },
     { kind: 'loopCut', cut: 'extra-call', droppedCalls: 2, steps: 1 },
     {

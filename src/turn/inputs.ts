@@ -122,6 +122,7 @@ export type Inputs = {
   intentionsInputFor: (args: InputArgs & { due?: ReadonlyArray<string> }) => string;
   intentionRefsFor: () => { texts: Array<string>; places: Array<string> };
   placesInputFor: (args: { placeId: string; config: InputsConfig; labels: InputsLabels }) => string;
+  storedPlaceOf: (chatId: string, iface: string) => string;
 };
 
 export function createInputs(ctx: InputsContext): Inputs {
@@ -308,12 +309,8 @@ export function createInputs(ctx: InputsContext): Inputs {
     // A destination or an attended place is the stored place of that chat; the request names it as it names every place
     // (src/turn/request/text.ts#placeToken). A private chat names none.
     const channelIface = portIface(channel) || portIface(port);
-    const stored = chatPlaces?.() ?? [];
-    const storedPlaceOf = (id: string): string => {
-      const given = placeOfChat(store, { id }, channelIface);
-      return stored.some((one) => one.id === given) ? given : (stored.find((one) => one.nativeId === id)?.id ?? given);
-    };
-    const channelNameOf = (id: string): string | null => (isDm || !id ? null : placeToken(storedPlaceOf(String(id))));
+    const channelNameOf = (id: string): string | null =>
+      isDm || !id ? null : placeToken(storedPlaceOf(String(id), channelIface));
     const nameOf = (id: string): string | null =>
       typeof store?.getUser === 'function' ? (store.getUser(accountOf(store, String(id)))?.names?.[0] ?? null) : null;
     const contextCaps = config.context?.caps;
@@ -329,6 +326,18 @@ export function createInputs(ctx: InputsContext): Inputs {
       expiryNoticeDays: intentionSettings(config).expiryNoticeDays,
       due,
     });
+  }
+
+  /**
+   * The stored place of the chat `chatId` of `iface`: the place the store addresses it by when the memory holds that
+   * place, else the stored chat with that native id, else the store's address.
+   */
+  function storedPlaceOf(chatId: string, iface: string): string {
+    const stored = chatPlaces?.() ?? [];
+    const given = placeOfChat(store, { id: chatId }, iface);
+    return stored.some((one) => one.id === given)
+      ? given
+      : (stored.find((one) => one.nativeId === chatId)?.id ?? given);
   }
 
   /**
@@ -380,5 +389,6 @@ export function createInputs(ctx: InputsContext): Inputs {
     intentionsInputFor,
     intentionRefsFor,
     placesInputFor,
+    storedPlaceOf,
   };
 }

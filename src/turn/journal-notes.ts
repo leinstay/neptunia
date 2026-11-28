@@ -155,6 +155,11 @@ export type JournalNotesContext = {
   postedFromLinks: Map<string, string>;
   thinks: ThinkStore;
   readOffPeriods: (placeId: string, options?: { windowHours?: number; minMinutes?: number }) => Promise<unknown>;
+  /**
+   * How the send a wake turn held under `key` ended when it did not go out (its delivery `failed` or `unknown`, with the
+   * code its receipt keeps), else null: sent, not sent yet, or no delivery to read.
+   */
+  heldOutcome: (key: string) => { status: 'failed' | 'unknown'; code: string | null } | null;
   liveChannelName: (
     channel: NotesChannel | null | undefined,
     snapshot?: Snapshot | null
@@ -239,6 +244,7 @@ export function createJournalNotes(ctx: JournalNotesContext): JournalNotes {
     postedFromLinks,
     thinks,
     readOffPeriods,
+    heldOutcome,
     liveChannelName,
   } = ctx;
 
@@ -400,9 +406,21 @@ export function createJournalNotes(ctx: JournalNotesContext): JournalNotes {
   }
 
   /**
+   * A mark of a call whose send a wake turn held (`held`, the delivery's key) as its delivery ended: a send that did not
+   * go out reads as failed or unknown with its code, never as the `ok` of the hold.
+   */
+  function settledMark(mark: CallMark): CallMark {
+    const key: unknown = Reflect.get(mark, 'held');
+    const outcome = typeof key === 'string' && key ? heldOutcome(key) : null;
+    if (outcome === null) return mark;
+    return { ...mark, status: outcome.status, detail: outcomeDetail(outcome) };
+  }
+
+  /**
    * The persona's remembered skill calls as the call marks of `<chat>` (src/format.ts#callMarksFor), with `extra` (a
-   * shadow inner turn's marks of this turn only) after them, the place names read live from the place of `channel`.
-   * src/turn/history.ts#orderedHistory puts them among the lines of their place.
+   * shadow inner turn's marks of this turn only) after them, each held send's as its delivery ended (settledMark), the
+   * place names read live from the place of `channel`. src/turn/history.ts#orderedHistory puts them among the lines of
+   * their place.
    */
   function callMarksOf({
     channel,
@@ -416,7 +434,7 @@ export function createJournalNotes(ctx: JournalNotesContext): JournalNotes {
     const turnMarks: Array<CallMark> = Array.isArray(extra) ? (extra as Array<CallMark>) : [];
     const calls = turnMarks.length > 0 ? [...callMarks, ...turnMarks] : callMarks;
     if (calls.length === 0) return [];
-    return callMarksFor(calls as Array<Record<string, unknown>>, liveChannelName(channel, snapshot));
+    return callMarksFor(calls.map(settledMark) as Array<Record<string, unknown>>, liveChannelName(channel, snapshot));
   }
 
   /** Whether the journal is written now: one injected and features.journal exactly true (read now). */
