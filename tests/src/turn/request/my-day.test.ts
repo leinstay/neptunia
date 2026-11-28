@@ -880,7 +880,7 @@ test('an earlier heartbeat with no stored sentence reads what it read, searched 
 });
 
 test('with the setting at 0 a heartbeat shows no earlier heartbeat', () => {
-  // Bug: the owner turns the earlier heartbeats off and they still fill the request.
+  // Bug: the setting is 0 and the earlier heartbeats still fill the request.
   const before = daysBefore(1, 9, 0);
   const w = world((s) => {
     s.wakeRun('hb-old', 'heartbeat', before);
