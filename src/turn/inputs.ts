@@ -7,12 +7,12 @@
 import type { Chat } from '../protocol/events.ts';
 import { accountOf } from '../memory/addresses.ts';
 import { placesBlockText } from '../behavior/wake.ts';
-import { innerSettings } from '../behavior/inner.ts';
+import { innerSettings, wakeOfDue } from '../behavior/inner.ts';
 import { DEFAULT_RESULT_MAX_CHARS, errandResultText, errandsBlockText } from '../errands/blocks.ts';
 import type { Summarize } from '../behavior/summarize.ts';
 import type { ErrandRecord } from '../errands/types.ts';
 import { isOpenState } from '../errands/store.ts';
-import { listOf, objOf } from '../tools/types.ts';
+import { isFiniteNumber, listOf, objOf } from '../tools/types.ts';
 import { portIface } from '../interface/capabilities.ts';
 import { personOfMember, placeOfChat } from '../memory/addresses.ts';
 import { DEFAULT_INTENTIONS_CAP, intentionsBlockText } from '../intentions/blocks.ts';
@@ -80,6 +80,8 @@ export type InputsContext = {
   errands: InputsErrands;
   intentions: InputsIntentions;
   places: PlacesView;
+  /** Whether the inner life handled the wake of an id (src/behavior/inner/wake-queue.ts#knownWake's handled ids). */
+  wakeHandled?: ((wakeId: string) => boolean) | null;
   /** Every stored chat with its native id (src/memory/db/frame-reads.ts#chatPlacesOf), as the memory holds them now. */
   chatPlaces?: (() => Array<{ id: string; nativeId: string | null }>) | null;
   /** Retells an errand result over `errands.resultMaxChars` (src/behavior/summarize.ts); none keeps it whole. */
@@ -126,7 +128,17 @@ export type Inputs = {
 };
 
 export function createInputs(ctx: InputsContext): Inputs {
-  const { store, iface: port, memoryContext, errands, intentions, places, chatPlaces = null, summarize } = ctx;
+  const {
+    store,
+    iface: port,
+    memoryContext,
+    errands,
+    intentions,
+    places,
+    wakeHandled = null,
+    chatPlaces = null,
+    summarize,
+  } = ctx;
 
   /**
    * The one execution context of an attempt's memory reads (`memoryContext`): issued the first time a read needs it
@@ -314,6 +326,18 @@ export function createInputs(ctx: InputsContext): Inputs {
     const nameOf = (id: string): string | null =>
       typeof store?.getUser === 'function' ? (store.getUser(accountOf(store, String(id)))?.names?.[0] ?? null) : null;
     const contextCaps = config.context?.caps;
+    // An intention whose wake of its current due time was handled gets no second one for that time (the tick skips a
+    // known wake id), whether it ran, slept or was dropped.
+    const ran = listOf(shown)
+      .map(objOf)
+      .filter(
+        (record) =>
+          isFiniteNumber(record.dueAt) &&
+          wakeHandled?.(
+            wakeOfDue({ intention: { ...record, id: String(record.id) }, reason: 'due', at: record.dueAt }).id
+          )
+      )
+      .map((record) => String(record.id));
     return intentionsBlockText(shown, labels, {
       timezone: config.bot?.timezone ?? 'UTC',
       locale: labels?.locale,
@@ -325,6 +349,7 @@ export function createInputs(ctx: InputsContext): Inputs {
       now,
       expiryNoticeDays: intentionSettings(config).expiryNoticeDays,
       due,
+      ran,
     });
   }
 

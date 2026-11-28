@@ -311,6 +311,9 @@ export function createTurnRunner({
   intentions = null,
   // The places view of the inner life (src/behavior/inner.ts#places): `<places>` on an addressed turn with `context.places` on.
   places = null,
+  // Whether the inner life handled the wake of an id (src/behavior/inner.ts#wakeHandled): `<intentions>` promises no turn
+  // of its own for a due time whose wake ran; null: every due time still to come.
+  wakeHandled = null,
   // The memory rows a request carried (src/memory/db/service.js#recordTurnReads) and a turn's execution context (#issueContext, `(spec) => ctx`); null: none.
   memoryReads = null,
   diaryFacts = null,
@@ -377,6 +380,7 @@ export function createTurnRunner({
     errands,
     intentions,
     places,
+    wakeHandled,
     chatPlaces: () => frameReads?.chatPlaces?.() ?? [],
     summarize,
   });

@@ -80,6 +80,7 @@ export type CreateTurnRunnerInput = {
   mirrors?: Untyped;
   intentions?: Untyped;
   places?: Untyped;
+  wakeHandled?: ((wakeId: string) => boolean) | null;
   memoryReads?: Untyped;
   /** A diary post's stored facts through the one retrieval service. */
   diaryFacts?: Untyped;

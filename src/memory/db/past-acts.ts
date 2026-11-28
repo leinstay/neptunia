@@ -1,11 +1,15 @@
 // What the persona already did near a purpose they propose, read from the engine's own tables and never from their
 // words: their posted lines that lie near it by their stored vectors (src/memory/db/line-vectors.ts), each with how
 // many lines people wrote in its place within a day after it, and their intentions near it, each with the state the
-// store holds and what every wake run that carried it sent. A heartbeat's notice before an intention is saved reads it
-// (src/turn/intention-notice.ts) through the frame reads. The heartbeat reads as the persona, so no read applies a
-// scope. Read only, and no model request: the caller hands in the purpose's vector and the scores of their intentions.
+// store holds and what every turn that worked on it did. Those turns are the wake runs that carried it, the inner turns
+// whose call changed its state, and the feedback turns that follow one of them, read from the `inner` row an inner turn
+// writes at its end. A heartbeat's notice before an intention is saved reads it (src/turn/intention-notice.ts) through
+// the frame reads. The heartbeat reads as the persona, so no read applies a scope. Read only, and no model request: the
+// caller hands in the purpose's vector and the scores of their intentions. The persona's calls as the journal's rows
+// give them (callsOfRows) are read here for the notice and for `<my_day>` (src/turn/request/my-day.ts).
 
 import { HEARTBEAT_ORIGIN } from '../../intentions/model.ts';
+import { SKILL_DEFINITIONS } from '../../tools/definitions.ts';
 import type { Db } from './types.ts';
 
 /**
@@ -32,11 +36,19 @@ export type Follow = { lines: number; people: number; answers: number; answeredB
 /** A near line as the vector read finds it, with the message id its answers name. */
 type FoundLine = Omit<PastLine, 'after'> & { nativeId: string };
 /**
- * One wake run that carried an intention: when it started, how it ended, the persona's lines it sent by place, and what
- * followed them in the place of the last one, null for a run that sent none.
+ * One turn that worked on an intention, a wake run: when it started, how it ended, the persona's lines it sent by
+ * place, what followed them in the place of the last one (null for a run that sent none), and what else it did that
+ * people see, an edit, a deletion or a reaction, counted by skill.
  */
-export type PastRun = { at: number; status: string; sent: number; placeIds: Array<string>; after: Follow | null };
-/** An intention of the persona's near the purpose, with every run that carried it, oldest first. */
+export type PastRun = {
+  at: number;
+  status: string;
+  sent: number;
+  placeIds: Array<string>;
+  after: Follow | null;
+  acted: Record<string, number>;
+};
+/** An intention of the persona's near the purpose, with every turn that worked on it, oldest first. */
 export type PastIntention = {
   kind: 'intention';
   id: string;
@@ -59,6 +71,128 @@ const momentOf = (value: unknown): number | null => {
   const at = typeof value === 'number' ? value : typeof value === 'string' ? Date.parse(value) : NaN;
   return Number.isFinite(at) ? at : null;
 };
+
+const textOf = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
+
+const objectOf = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+
+/** A row's `extra` as an object, {} when it is not one; an `extra` a reader already parsed comes back as it is. */
+export function extraOf(text: unknown): Record<string, unknown> {
+  if (text && typeof text === 'object' && !Array.isArray(text)) return text as Record<string, unknown>;
+  if (typeof text !== 'string') return {};
+  try {
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  } catch {
+    // A torn `extra`, which the journal's own reader skips as well.
+    return {};
+  }
+}
+
+/** The operations of the journal a call is read for. */
+const LISTED_OPS: ReadonlySet<string> = new Set(['post', 'skill', 'gif', 'react']);
+
+/**
+ * The skills that change what people see in a chat without posting a line of the persona's: their own acts in a chat
+ * (the traits `self` and `here`) that do not post (no `posts`), an edit, a deletion and a reaction.
+ */
+const REACHING: ReadonlySet<string> = new Set(
+  SKILL_DEFINITIONS.filter(
+    ({ traits }) => traits.includes('self') && traits.includes('here') && !traits.includes('posts')
+  ).map(({ name }) => name)
+);
+
+/** One call as the journal's rows give it, with the turn that made it and the chat it named. */
+export type Done = {
+  at: number;
+  op: string;
+  skill: string | null;
+  placeId: string | null;
+  target: string | null;
+  turnId: string | null;
+  /** Whether the turn's context may read the row it came from. */
+  seen: boolean;
+  /** The key of the delivery a wake turn's hold kept the call's send under, null for a call that sent nothing held. */
+  held: string | null;
+};
+
+/**
+ * The reaching skill a call is, null for any other: a `react` operation is the persona's `<react>` tag,
+ * `message.react.add`.
+ */
+export const reachingOf = (one: Done): string | null => {
+  const skill = one.op === 'react' ? 'message.react.add' : one.skill;
+  return skill !== null && REACHING.has(skill) ? skill : null;
+};
+
+/** The chat a `target` object names (`{ channel }`), else null. */
+const channelOf = (target: unknown): string | null => textOf(objectOf(target).channel);
+
+/** Where and when a journal row was written, as each call read from it carries it. */
+type RowBase = Pick<Done, 'at' | 'placeId' | 'turnId' | 'seen'>;
+
+/** What an operation's lines said before its closing line: the skill it called and the chat the call acted in. */
+type OpSeen = { skill: string | null; target: string | null };
+
+/** The call an `action` line closes, once it succeeded; every line of the operation adds what it says to `seen`. */
+function opDone(base: RowBase, extra: Record<string, unknown>, seen: Map<string, OpSeen>): Done | null {
+  const opId = textOf(extra.opId);
+  const known = (opId ? seen.get(opId) : undefined) ?? { skill: null, target: null };
+  known.skill = textOf(objectOf(extra.input).skill) ?? known.skill;
+  known.target = channelOf(extra.target) ?? known.target;
+  if (opId) seen.set(opId, known);
+  const op = textOf(extra.name);
+  if (extra.phase !== 'succeeded' || !op || !LISTED_OPS.has(op)) return null;
+  const held = textOf(objectOf(extra.result).held);
+  if (!opId) return { ...base, op, skill: null, target: null, held };
+  return { ...base, op, skill: op === 'skill' ? known.skill : null, target: known.target, held };
+}
+
+/** The executed actions an `inner` line lists. */
+function innerDone(base: RowBase, extra: Record<string, unknown>): Array<Done> {
+  const done: Array<Done> = [];
+  for (const entry of Array.isArray(extra.actions) ? (extra.actions as Array<Record<string, unknown>>) : []) {
+    if (entry?.status !== 'executed' || entry.result !== 'ok' || typeof entry.skill !== 'string') continue;
+    done.push({ ...base, op: 'skill', skill: entry.skill, target: channelOf(entry.target), held: null });
+  }
+  return done;
+}
+
+/** Whether the delivery `key` of a held send went out. */
+const heldSent = (db: Db, key: string): boolean =>
+  db.prepare('SELECT state FROM deliveries WHERE key = ?').get(key)?.state === 'sent';
+
+/**
+ * The calls of the journal's `day` rows: each operation that succeeded once, at its closing line, and each executed
+ * action of an inner turn's `inner` line. A call whose send a wake turn held counts once its delivery is `sent`
+ * (src/behavior/inner/deliveries.ts): a send that failed, whose outcome is unknown or that never left is no call that
+ * went through.
+ */
+export function callsOfRows(db: Db, rows: ReadonlyArray<Record<string, unknown>>): Array<Done> {
+  const seen = new Map<string, OpSeen>();
+  const ops: Array<Done> = [];
+  const inner: Array<Done> = [];
+  for (const row of rows) {
+    const extra = extraOf(row.extra);
+    const base = {
+      at: Date.parse(String(row.at)),
+      placeId: textOf(row.place_id),
+      turnId: textOf(row.turn_id),
+      seen: row.seen === 1,
+    };
+    if (!Number.isFinite(base.at)) continue;
+    const closed = row.what === 'action' ? opDone(base, extra, seen) : null;
+    if (closed) ops.push(closed);
+    if (row.what === 'inner') inner.push(...innerDone(base, extra));
+  }
+  // An inner turn's action that its own operation already lists stays once.
+  const key = (one: Done): string => `${one.turnId ?? ''}\u0000${one.skill ?? ''}`;
+  const listed = new Set(ops.filter((one) => one.turnId).map(key));
+  return [...ops, ...inner.filter((one) => !one.turnId || !listed.has(key(one)))]
+    .filter((one) => one.held === null || heldSent(db, one.held))
+    .sort((a, b) => a.at - b.at);
+}
 
 /** A stored record's fields the window reads, null for a record without an id or a purpose. */
 export function ownOf(raw: unknown): OwnIntention | null {
@@ -285,37 +419,115 @@ function originOf(raw: unknown): string | null {
 }
 
 /**
- * The ended wake runs since `since` by the intentions their view carried (`inputs.intentions`), each with the
- * persona's lines its turn wrote. The runs are read over `wake_runs_status` (`status`, `started_at`), the lines over
- * `sources_turn`.
+ * What the `inner` row an inner turn writes at its end says of it: the intentions a call of its changed the state of
+ * (an executed `intention.update` with a state, or `intention.cancel`), and the turns its feedback wakes follow.
  */
-function runsSince(db: Db, since: number, now: number): Map<string, Array<PastRun>> {
-  const out = new Map<string, Array<PastRun>>();
+type TurnNote = { row: Record<string, unknown>; changed: Array<string>; follows: Array<string> };
+
+/** The `inner` rows of inner turns' ends since `since` by turn, over `day_at`. */
+function turnNotesSince(db: Db, since: number): Map<string, TurnNote> {
+  const out = new Map<string, TurnNote>();
   for (const row of db
     .prepare(
-      `SELECT id, status, started_at, inputs FROM wake_runs
-       WHERE status IN ('succeeded', 'failed', 'interrupted') AND started_at >= ? ORDER BY started_at`
+      `SELECT at, what, place_id, turn_id, extra FROM day
+       WHERE at >= ? AND what = 'inner' AND turn_id IS NOT NULL AND retired_at IS NULL`
     )
     .all(new Date(since).toISOString())) {
-    const ids = carriedIntentions(row.inputs);
-    if (ids.length === 0) continue;
-    const lines = sentLinesOf(db, String(row.id), since);
-    const last = lines.at(-1);
-    const pastRun: PastRun = {
-      at: momentOf(row.started_at) ?? since,
-      status: String(row.status),
-      sent: lines.length,
-      placeIds: [...new Set(lines.map((line) => line.placeId))],
-      after: last
-        ? followOf(db, {
-            placeId: last.placeId,
-            at: last.at,
-            nativeIds: lines.filter((line) => line.placeId === last.placeId).map((line) => line.nativeId),
-            now,
-          })
-        : null,
-    };
-    for (const id of ids) out.set(id, [...(out.get(id) ?? []), pastRun]);
+    const extra = extraOf(row.extra);
+    if (extra.event !== 'turn') continue;
+    const listOf = (value: unknown) => (Array.isArray(value) ? value.map(objectOf) : []);
+    const changed = listOf(extra.actions)
+      .filter((one) => one.status === 'executed' && one.result === 'ok')
+      .filter((one) => one.skill === 'intention.cancel' || (one.skill === 'intention.update' && textOf(one.state)))
+      .flatMap((one) => textOf(one.intentionId) ?? []);
+    const follows = listOf(extra.wakes)
+      .filter((one) => one.kind === 'feedback')
+      .flatMap((one) => textOf(one.turnId) ?? []);
+    out.set(String(row.turn_id), { row: { ...row, extra }, changed, follows });
+  }
+  return out;
+}
+
+/**
+ * What else the turn of `run` did that people see, counted by reaching skill as `<my_day>` counts it: the calls of its
+ * journal rows between its start and its end, over `day_at`, and of its `inner` row.
+ */
+function actedOf(db: Db, run: Record<string, unknown>, note: TurnNote | undefined): Record<string, number> {
+  const rows = db
+    .prepare(
+      `SELECT at, what, place_id, turn_id, extra FROM day
+       WHERE at >= ? AND at <= ? AND what = 'action' AND turn_id = ? AND retired_at IS NULL`
+    )
+    .all(String(run.started_at), String(run.finished_at), String(run.id));
+  const acted: Record<string, number> = {};
+  for (const one of callsOfRows(db, note ? [...rows, note.row] : rows)) {
+    const skill = reachingOf(one);
+    if (skill !== null) acted[skill] = (acted[skill] ?? 0) + 1;
+  }
+  return acted;
+}
+
+/** The ended wake run `run` as a turn of an intention's record, its lines read over `sources_turn`. */
+function pastRunOf(
+  db: Db,
+  run: Record<string, unknown>,
+  { since, now, note }: { since: number; now: number; note: TurnNote | undefined }
+): PastRun {
+  const lines = sentLinesOf(db, String(run.id), since);
+  const last = lines.at(-1);
+  return {
+    at: momentOf(run.started_at) ?? since,
+    status: String(run.status),
+    sent: lines.length,
+    placeIds: [...new Set(lines.map((line) => line.placeId))],
+    after: last
+      ? followOf(db, {
+          placeId: last.placeId,
+          at: last.at,
+          nativeIds: lines.filter((line) => line.placeId === last.placeId).map((line) => line.nativeId),
+          now,
+        })
+      : null,
+    acted: actedOf(db, run, note),
+  };
+}
+
+/**
+ * The turns since `since` that worked on each intention of `ids`, oldest first: the ended wake runs whose view carried
+ * it (`inputs.intentions`), the inner turns whose call changed its state, and the feedback turns that follow one of
+ * those, and those that follow them. The runs are read over `wake_runs_status` (`status`, `started_at`).
+ */
+function turnsSince(
+  db: Db,
+  { ids, since, now }: { ids: ReadonlyArray<string>; since: number; now: number }
+): Map<string, Array<PastRun>> {
+  const runs = db
+    .prepare(
+      `SELECT id, status, started_at, finished_at, inputs FROM wake_runs
+       WHERE status IN ('succeeded', 'failed', 'interrupted') AND started_at >= ? ORDER BY started_at`
+    )
+    .all(new Date(since).toISOString());
+  const notes = turnNotesSince(db, since);
+  const followers = new Map<string, Array<string>>();
+  for (const [turn, note] of notes)
+    for (const followed of note.follows) followers.set(followed, [...(followers.get(followed) ?? []), turn]);
+  const made = new Map<string, PastRun>();
+  const out = new Map<string, Array<PastRun>>();
+  for (const id of ids) {
+    const turns = new Set(
+      runs.filter((run) => carriedIntentions(run.inputs).includes(id)).map((run) => String(run.id))
+    );
+    for (const [turn, note] of notes) if (note.changed.includes(id)) turns.add(turn);
+    for (const turn of turns) for (const follower of followers.get(turn) ?? []) turns.add(follower);
+    const worked: Array<PastRun> = [];
+    for (const run of runs) {
+      const turn = String(run.id);
+      if (!turns.has(turn)) continue;
+      const pastRun = made.get(turn) ?? pastRunOf(db, run, { since, now, note: notes.get(turn) });
+      made.set(turn, pastRun);
+      worked.push(pastRun);
+    }
+    out.set(id, worked);
   }
   return out;
 }
@@ -356,8 +568,15 @@ export function pastActsOf(
   ]
     .sort((a, b) => b.score - a.score)
     .slice(0, input.limit);
-  const oldest = Math.min(...near.flatMap(({ intention }) => (intention ? [intention.stored.createdAt] : [])));
-  const runs = Number.isFinite(oldest) ? runsSince(db, oldest, input.now) : new Map<string, Array<PastRun>>();
+  const nearIntentions = near.flatMap(({ intention }) => (intention ? [intention.stored] : []));
+  const runs =
+    nearIntentions.length > 0
+      ? turnsSince(db, {
+          ids: nearIntentions.map((one) => one.id),
+          since: Math.min(...nearIntentions.map((one) => one.createdAt)),
+          now: input.now,
+        })
+      : new Map<string, Array<PastRun>>();
   return near.map((one): PastAct => {
     if (one.line) {
       const { id, score, at, placeId, text } = one.line;

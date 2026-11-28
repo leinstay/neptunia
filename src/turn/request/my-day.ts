@@ -7,9 +7,7 @@
 // (src/turn/phases/request/build.ts) ask for both through the turn runner's `day` reader.
 //
 // The calls are the journal's `post`, `skill`, `gif` and `react` operations that succeeded and the executed actions of
-// the persona's inner turns. A call whose send a wake turn held counts once its delivery is `sent`
-// (src/behavior/inner/deliveries.ts): a send that failed, whose outcome is unknown or that never left is no call that
-// went through. The place of a call is the chat its `started` line's `target.channel` names when that chat
+// the persona's inner turns, a held send's once its delivery is `sent` (src/memory/db/past-acts.ts#callsOfRows). The place of a call is the chat its `started` line's `target.channel` names when that chat
 // is a stored place the context may read, else the place of the turn that made the call.
 //
 // The events are five kinds. A conversation is a stretch of the persona's posted lines (src/memory/db/stretches.ts) with the people they answered: the author of the message that started the turn of a line (the turn's
@@ -28,11 +26,12 @@ import { whereFor } from '../../memory/db/scope.ts';
 import type { Context } from '../../memory/db/scope.ts';
 import type { Db } from '../../memory/db/types.ts';
 import { zonedDay, zonedEpoch } from '../../time.ts';
-import { SKILL_DEFINITIONS, bodyOf, currentToolName, skillNameOfApi } from '../../tools/definitions.ts';
+import { bodyOf, currentToolName, skillNameOfApi } from '../../tools/definitions.ts';
 import { readDiary } from '../../memory/db/diary-past.ts';
 import { survivorOf } from '../../memory/db/ids.ts';
 import { accountOfMember, firstChannelOf, mintedAccount, placeOfChannel } from '../../memory/db/native-rows.ts';
-import { carriedIntentions, ownOf, sentLinesOf } from '../../memory/db/past-acts.ts';
+import { callsOfRows, carriedIntentions, extraOf, ownOf, reachingOf, sentLinesOf } from '../../memory/db/past-acts.ts';
+import type { Done } from '../../memory/db/past-acts.ts';
 import { mirrorPlaces } from '../../memory/db/mirrors.ts';
 import { placeVisibleWhere } from '../../memory/db/places-read.ts';
 import { overlapping, storedStretches, stretchesOf } from '../../memory/db/stretches.ts';
@@ -43,28 +42,6 @@ import { overlapping, storedStretches, stretchesOf } from '../../memory/db/stret
 const TURN_REACH_MS = 60 * 60_000;
 /** How long after a diary entry's moment its turn may still make a thing that no record ties to it. */
 const ENTRY_REACH_MS = 30 * 60_000;
-
-/** The operations of the journal a call line is written for. */
-const LISTED_OPS: ReadonlySet<string> = new Set(['post', 'skill', 'gif', 'react']);
-
-/**
- * The skills that change what people see in a chat without posting a line of the persona's: their own acts in a chat
- * (the traits `self` and `here`) that do not post (no `posts`), an edit, a deletion and a reaction.
- */
-const REACHING: ReadonlySet<string> = new Set(
-  SKILL_DEFINITIONS.filter(
-    ({ traits }) => traits.includes('self') && traits.includes('here') && !traits.includes('posts')
-  ).map(({ name }) => name)
-);
-
-/**
- * The reaching skill a call is, null for any other: a `react` operation is the persona's `<react>` tag,
- * `message.react.add`.
- */
-const reachingOf = (one: Done): string | null => {
-  const skill = one.op === 'react' ? 'message.react.add' : one.skill;
-  return skill !== null && REACHING.has(skill) ? skill : null;
-};
 
 /** One call of the persona's: when it closed, its operation, its skill and the place it acted in. */
 type Call = { at: number; op: string; skill: string | null; placeId: string | null };
@@ -126,20 +103,6 @@ type DayWindow = {
 /** The calls of the window and its events, oldest first. */
 type DayRecords = { calls: Array<Call>; events: Array<DayEvent> };
 
-/** One call as the journal's rows give it, with the turn that made it and the chat it named. */
-type Done = {
-  at: number;
-  op: string;
-  skill: string | null;
-  placeId: string | null;
-  target: string | null;
-  turnId: string | null;
-  /** Whether the turn's context may read the row it came from. */
-  seen: boolean;
-  /** The key of the delivery a wake turn's hold kept the call's send under, null for a call that sent nothing held. */
-  held: string | null;
-};
-
 /** The statements of a connection, prepared once: a day's read asks the same few for each call, line and turn. */
 const statements = new WeakMap<Db, Map<string, ReturnType<Db['prepare']>>>();
 function prepared(db: Db, sql: string): ReturnType<Db['prepare']> {
@@ -150,84 +113,10 @@ function prepared(db: Db, sql: string): ReturnType<Db['prepare']> {
   return statement;
 }
 
-/** A row's `extra` as an object, {} when it is not one; an `extra` the day's read already parsed comes back as it is. */
-function extraOf(text: unknown): Record<string, unknown> {
-  if (text && typeof text === 'object' && !Array.isArray(text)) return text as Record<string, unknown>;
-  if (typeof text !== 'string') return {};
-  try {
-    const value: unknown = JSON.parse(text);
-    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-  } catch {
-    // A torn `extra`, which the journal's own reader skips as well.
-    return {};
-  }
-}
-
 const textOf = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
 
 const objectOf = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
-
-/** The chat a `target` object names (`{ channel }`), else null. */
-const channelOf = (target: unknown): string | null => textOf(objectOf(target).channel);
-
-/** Where and when a journal row was written, as each call read from it carries it. */
-type RowBase = Pick<Done, 'at' | 'placeId' | 'turnId' | 'seen'>;
-
-/** What an operation's lines said before its closing line: the skill it called and the chat the call acted in. */
-type OpSeen = { skill: string | null; target: string | null };
-
-/** The call an `action` line closes, once it succeeded; every line of the operation adds what it says to `seen`. */
-function opDone(base: RowBase, extra: Record<string, unknown>, seen: Map<string, OpSeen>): Done | null {
-  const opId = textOf(extra.opId);
-  const known = (opId ? seen.get(opId) : undefined) ?? { skill: null, target: null };
-  known.skill = textOf(objectOf(extra.input).skill) ?? known.skill;
-  known.target = channelOf(extra.target) ?? known.target;
-  if (opId) seen.set(opId, known);
-  const op = textOf(extra.name);
-  if (extra.phase !== 'succeeded' || !op || !LISTED_OPS.has(op)) return null;
-  const held = textOf(objectOf(extra.result).held);
-  if (!opId) return { ...base, op, skill: null, target: null, held };
-  return { ...base, op, skill: op === 'skill' ? known.skill : null, target: known.target, held };
-}
-
-/** The executed actions an `inner` line lists. */
-function innerDone(base: RowBase, extra: Record<string, unknown>): Array<Done> {
-  const done: Array<Done> = [];
-  for (const entry of Array.isArray(extra.actions) ? (extra.actions as Array<Record<string, unknown>>) : []) {
-    if (entry?.status !== 'executed' || entry.result !== 'ok' || typeof entry.skill !== 'string') continue;
-    done.push({ ...base, op: 'skill', skill: entry.skill, target: channelOf(entry.target), held: null });
-  }
-  return done;
-}
-
-/** The calls of the rows: each operation that succeeded once, at its closing line, and each executed inner action. */
-function callsOfRows(rows: ReadonlyArray<Record<string, unknown>>): Array<Done> {
-  const seen = new Map<string, OpSeen>();
-  const ops: Array<Done> = [];
-  const inner: Array<Done> = [];
-  for (const row of rows) {
-    const extra = extraOf(row.extra);
-    const base = {
-      at: Date.parse(String(row.at)),
-      placeId: textOf(row.place_id),
-      turnId: textOf(row.turn_id),
-      seen: row.seen === 1,
-    };
-    if (!Number.isFinite(base.at)) continue;
-    const closed = row.what === 'action' ? opDone(base, extra, seen) : null;
-    if (closed) ops.push(closed);
-    if (row.what === 'inner') inner.push(...innerDone(base, extra));
-  }
-  // An inner turn's action that its own operation already lists stays once.
-  const key = (one: Done): string => `${one.turnId ?? ''}\u0000${one.skill ?? ''}`;
-  const listed = new Set(ops.filter((one) => one.turnId).map(key));
-  return [...ops, ...inner.filter((one) => !one.turnId || !listed.has(key(one)))].sort((a, b) => a.at - b.at);
-}
-
-/** Whether the delivery `key` of a held send went out. */
-const heldSent = (db: Db, key: string): boolean =>
-  prepared(db, 'SELECT state FROM deliveries WHERE key = ?').get(key)?.state === 'sent';
 
 /** Whether `ctx` may read the stored place `id`, over its primary key. */
 function visible(db: Db, ctx: Context, id: string): boolean {
@@ -500,7 +389,7 @@ function dayRecordsOf(db: Db, ctx: Context, window: DayWindow): DayRecords & { d
   const ifaces = interfacesOf(db);
   // A heartbeat's rows sit in the persona's own place, which a group context may not read; its places are filtered one
   // by one.
-  const own = callsOfRows(all).filter((one) => one.held === null || heldSent(db, one.held));
+  const own = callsOfRows(db, all);
   const rows = all.filter((row) => row.seen === 1);
   const done = own.filter((one) => one.seen);
   const calls = done

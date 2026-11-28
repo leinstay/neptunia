@@ -164,8 +164,11 @@ function findRoom(world: World, native: string, lines: ReadonlyArray<FindLine>):
   return room;
 }
 
-/** The interface, the person and the in-turn tools over `world`, with a recall whose embedder answers CLOSE. */
-function findScene(world: World) {
+/**
+ * The interface, the person and the in-turn tools over `world`, with a recall whose embedder answers CLOSE. `draft` is
+ * the turn's draft, whose registry keeps the numbers of the lines the reads show.
+ */
+function findScene(world: World, draft: InTurnDraft = {}) {
   noteInterface(world, 'fake', [{ id: 'g1', name: 'Agora' }]);
   addPerson(world.db, {
     id: 'person:eleni',
@@ -226,7 +229,7 @@ function findScene(world: World) {
     selfId: 'self',
     selfName: 'Synthetic persona',
     history: [],
-    draft: {},
+    draft,
   });
   /** The text of a `conversation.read` with `args`, failing the test when the read is not ok. */
   return async (args: Record<string, unknown>): Promise<string> => {
@@ -255,6 +258,43 @@ test('returns the window and after it a line of the same place that matches find
     assert.ok(text.includes('garden line 5') && window >= 0, text);
     assert.ok(text.indexOf('garden line 1') > window, `the match follows the window: ${text}`);
     assert.ok(text.indexOf(FOUND_MARK) > window && text.indexOf(FOUND_MARK) < text.indexOf('garden line 1'), text);
+  } finally {
+    world.close();
+  }
+});
+
+/**
+ * Gives the line `row` of the room `c7` the two ids of a line written through message families: the core's `key` in
+ * `native_id` and the platform's `messageId` in its message route.
+ */
+function asFamilyLine(world: World, row: string, key: string, messageId: string): void {
+  const route = { v: 1, origin: 'protocol-message', iface: 'fake', chatId: 'c7', messageId };
+  world.db
+    .prepare('UPDATE sources SET native_id = ?, extra = ? WHERE id = ?')
+    .run(key, JSON.stringify({ $messageLocator: route }), row);
+}
+
+test('a reply to a line find returns names the platform id of a line written through message families', async () => {
+  // Bug: the found line carried the key the core gives a message family, so the persona's reply to it went to the
+  // platform with that key and the platform refused it.
+  const world = openWorld();
+  try {
+    const draft: InTurnDraft = {};
+    const read = findScene(world, draft);
+    const room = findRoom(world, 'c7', roomLines('garden', [1]));
+    asFamilyLine(world, 'garden-1', '7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f', 'platform-801');
+    const text = await read({ placeId: room, last: 2, find: 'маяк' });
+    const n = /#(\d+)[^\n]*garden line 1/.exec(text)?.[1] ?? 'none';
+    const view = callViewOf({
+      channel: { id: 'here', rootId: 'g1' },
+      currentIface: 'fake',
+      skills: skillRegistry(),
+      searchRefs: draft.searchRefs,
+    });
+    const resolved = resolveCall({ skill: 'message.create', args: { reply: `#${n}`, text: 'απάντηση' } }, view);
+    assert.equal(resolved.ok, true, JSON.stringify(resolved));
+    if (!resolved.ok) assert.fail('the reply to the found line was refused');
+    assert.equal(resolved.args.reply, 'platform-801');
   } finally {
     world.close();
   }

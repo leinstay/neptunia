@@ -68,6 +68,67 @@ test('intentionsBlockText: active lines with due, wait, outcome and note', () =>
   );
 });
 
+const OWN_TURN = {
+  intentions: { ...LABELS.intentions, ownTurn: 'own turn in #{place}', ownTurnNowhere: 'own turn nowhere' },
+};
+const namesOf = (id: string) => ({ c9: 'γενικά', c4: 'αυλή', d2: 'ιδιωτικό' })[id] ?? null;
+
+test('intentionsBlockText: an intention with a due time the turn is not due for says its own turn comes in its place', () => {
+  // Bug: the line reads only `due {when}` and `for {channel}`, so a turn elsewhere takes it for something it must do
+  // now and posts it into that place, while the intention's own turn there is already queued.
+  const meant = own('i1', { dueAt: T0 + HOUR, destination: 'c9' });
+  const asked = own('i2', { dueAt: T0 + HOUR, provenance: { kind: 'self', scope: 'group', placeId: 'c4' } });
+  const text = intentionsBlockText([meant, asked], OWN_TURN, { channelNameOf: namesOf });
+  assert.equal(
+    text,
+    [
+      'H',
+      `i1|P|σκοπός i1 · due ${at(T0 + HOUR)} · own turn in #γενικά`,
+      `i2|P|σκοπός i2 · due ${at(T0 + HOUR)} · own turn in #αυλή`,
+    ].join('\n')
+  );
+});
+
+test('intentionsBlockText: a private chat intention names that chat as the place of its own turn, its destination apart', () => {
+  // Bug: the own turn's place is read from the destination, while the wake of a private chat's intention runs in that chat.
+  const record = own('i1', {
+    dueAt: T0 + HOUR,
+    destination: 'c9',
+    provenance: { kind: 'self', scope: 'dm', placeId: 'd2' },
+  });
+  assert.equal(
+    intentionsBlockText([record], OWN_TURN, { channelNameOf: namesOf }),
+    `H\ni1|P|σκοπός i1 · due ${at(T0 + HOUR)} · own turn in #ιδιωτικό · to #γενικά`
+  );
+});
+
+test('intentionsBlockText: an intention with a due time and no place says its own turn comes with no place', () => {
+  const record = own('i1', { dueAt: T0 + HOUR });
+  assert.equal(
+    intentionsBlockText([record], OWN_TURN, { channelNameOf: namesOf }),
+    `H\ni1|P|σκοπός i1 · due ${at(T0 + HOUR)} · own turn nowhere`
+  );
+});
+
+test('intentionsBlockText: an intention whose wake of its due time has run promises no turn of its own', () => {
+  // Bug: the persona left an intention open after its own turn, with the same due time, and every later turn read that
+  // a turn of its own still comes, while the handled wake id keeps the engine from waking them for it again.
+  const record = own('i1', { dueAt: T0 - HOUR, destination: 'c9' });
+  assert.equal(
+    intentionsBlockText([record], OWN_TURN, { channelNameOf: namesOf, ran: ['i1'] }),
+    `H\ni1|P|σκοπός i1 · due ${at(T0 - HOUR)} · to #γενικά`
+  );
+});
+
+test('intentionsBlockText: the intention the turn is due for and one with no due time keep their lines', () => {
+  const now = own('i1', { dueAt: T0 + HOUR, destination: 'c9' });
+  const later = own('i2', { destination: 'c4' });
+  assert.equal(
+    intentionsBlockText([later, now], OWN_TURN, { channelNameOf: namesOf, due: ['i1'] }),
+    ['H', `i1|P|σκοπός i1 · due ${at(T0 + HOUR)} · to #γενικά`, 'i2|P|σκοπός i2 · to #αυλή'].join('\n')
+  );
+});
+
 test("intentionsBlockText: an attention shows its place, the day's wakes against the persona's bound, the settle and the people by handle", () => {
   // One handle per person: a person reads as their handle, never a name or an id,
   // and a place no reader names reads `spatial.unnamed`, never its id.
@@ -197,7 +258,48 @@ async function intentionTurn(destination = 'c1'): Promise<string> {
   }
 }
 
+/**
+ * The first request of a feedback turn in the room `c1` while one open intention for that room has a due time past, and
+ * `handled` says whether the inner life handled a wake id: the line of that intention.
+ */
+async function feedbackLine(handled: (wakeId: string, intentionId: string) => boolean): Promise<string> {
+  const world = serviceWorld();
+  try {
+    const made = { id: '' };
+    const run = await serviceTurn({
+      world,
+      wake: () => serviceWake('feedback'),
+      answers: ['<skip/>'],
+      chat: { iface: 'fake', chatId: 'c1' },
+      seed: (service) => {
+        const set = service.set({
+          purpose: 'ΣΚΟΠΟΣ-ΣΤΟ-ΔΩΜΑΤΙΟ',
+          dueAt: TURN_NOW - MIN,
+          destination: 'c1',
+          by: 'persona',
+        }) as { intention?: { id: string } };
+        made.id = set.intention?.id ?? '';
+      },
+      wakeHandled: (wakeId) => handled(wakeId, made.id),
+    });
+    return intentionLine(run.requests[0] ?? '');
+  } finally {
+    world.close();
+  }
+}
+
 describe('the destination of an intention on the fake interface', () => {
+  test('a feedback turn reads that the own turn of an intention comes until the wake of its due time ran', async () => {
+    // Bug: the line promises a turn of its own after the wake of that due time ran and the persona left it open, while
+    // the handled wake id keeps the engine from waking them for it again; or the caller asks under another wake id.
+    const waiting = await feedbackLine(() => false);
+    assert.match(waiting, /a turn of its own/, waiting);
+    const ran = await feedbackLine((wakeId, id) => wakeId === `inner.wake:intention_due:${id}:${TURN_NOW - MIN}`);
+    assert.ok(ran.includes('ΣΚΟΠΟΣ-ΣΤΟ-ΔΩΜΑΤΙΟ'), ran);
+    assert.doesNotMatch(ran, /a turn of its own/, ran);
+    assert.match(ran, /for #c[0-9a-z]+/, ran);
+  });
+
   before(() => useIface('fake'));
   after(() => useIface('discord'));
 
