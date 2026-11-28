@@ -420,3 +420,111 @@ test('a run of an intention with no heartbeat origin, and a heartbeat run older 
     world.close();
   }
 });
+
+/** A finished wake run of `kind` that carried no intention. */
+function bareRun(world: World, id: string, kind: string, ago: number): void {
+  startRun(world.handle, {
+    id,
+    kind,
+    startedAt: TURN_NOW - ago,
+    inputs: { wakes: [], intentions: [], facts: [], placeId: null },
+  });
+  finishRun(world.handle, { id, status: 'succeeded', outcome: 'spoke', finishedAt: TURN_NOW - ago + 60_000 });
+}
+
+/** The `inner` row an inner turn writes after its end, with its calls and the wakes it ran for. */
+function turnNote(
+  world: World,
+  turn: string,
+  ago: number,
+  { actions = [], wakes = [] }: { actions?: Array<Record<string, unknown>>; wakes?: Array<Record<string, unknown>> }
+): void {
+  world.db
+    .prepare("INSERT INTO day (id, at, what, turn_id, extra, scope_kind) VALUES (?, ?, 'inner', ?, ?, 'none')")
+    .run(
+      `inner-${turn}`,
+      iso(TURN_NOW - ago + 2 * 60_000),
+      turn,
+      JSON.stringify({ event: 'turn', turnId: turn, actions, wakes })
+    );
+}
+
+/** An archived done intention `id` set `ago` before the turn. */
+function doneIntention(world: World, id: string, ago: number): void {
+  writeIntentions(world.db, { op: 'archive', records: [intention(id, 'done', ago)] }, iso(TURN_NOW));
+}
+
+/** The runs of intention `id` among the acts, each by how many lines it sent and where. */
+function sentOf(world: World, id: string) {
+  const found = actsOf(world, { [id]: 0.9 }).find((one) => one.kind === 'intention' && one.id === id);
+  return found?.kind === 'intention' ? found.runs.map((one) => ({ sent: one.sent, places: one.placeIds })) : null;
+}
+
+test("a feedback turn that follows an intention's failed turn adds the line it posted to the intention's record", () => {
+  // Bug: only the runs that carried the intention count, so the line a feedback turn posted after a failed delivery is
+  // lost and the intention reads as one whose turn sent nothing.
+  const world = pastWorld();
+  doneIntention(world, 'i8', 6 * DAY);
+  run(world, 'turn:r8', 'i8', 5 * DAY);
+  bareRun(world, 'turn:f8', 'feedback', 5 * DAY - HOUR);
+  turnNote(world, 'turn:f8', 5 * DAY - HOUR, { wakes: [{ id: 'w-f8', kind: 'feedback', turnId: 'turn:r8' }] });
+  ownLine(world, 'f8-line', GARDEN, 5 * DAY - HOUR, 'turn:f8');
+  try {
+    assert.deepEqual(sentOf(world, 'i8'), [
+      { sent: 0, places: [] },
+      { sent: 1, places: [GARDEN] },
+    ]);
+  } finally {
+    world.close();
+  }
+});
+
+test('a turn that closed an intention it did not carry adds what it sent, and a turn whose call on it was refused does not', () => {
+  // Bug: the turn that closed the intention is not tied to it, or a refused call ties a turn that did nothing for it.
+  const world = pastWorld();
+  doneIntention(world, 'i9', 6 * DAY);
+  run(world, 'turn:r9', 'i9', 5 * DAY);
+  const close = { skill: 'intention.update', intentionId: 'i9', state: 'done', target: {} };
+  bareRun(world, 'turn:g9', 'feedback', 4 * DAY);
+  turnNote(world, 'turn:g9', 4 * DAY, { actions: [{ ...close, status: 'executed', result: 'ok' }] });
+  ownLine(world, 'g9-line', ROOM, 4 * DAY, 'turn:g9');
+  bareRun(world, 'turn:x9', 'heartbeat', 3 * DAY);
+  turnNote(world, 'turn:x9', 3 * DAY, { actions: [{ ...close, status: 'refused', result: 'error' }] });
+  ownLine(world, 'x9-line', HARBOUR, 3 * DAY, 'turn:x9');
+  try {
+    assert.deepEqual(sentOf(world, 'i9'), [
+      { sent: 0, places: [] },
+      { sent: 1, places: [ROOM] },
+    ]);
+  } finally {
+    world.close();
+  }
+});
+
+test('a reaction the turn of an intention made is counted on its run, which sent no line', () => {
+  // Bug: a reaction sends no line, so the intention carried out by one reads as one whose turn sent nothing.
+  const world = pastWorld();
+  doneIntention(world, 'i10', 6 * DAY);
+  run(world, 'turn:r10', 'i10', 5 * DAY);
+  world.db
+    .prepare(
+      "INSERT INTO day (id, at, what, turn_id, place_id, extra, scope_kind) VALUES (?, ?, 'action', ?, ?, ?, 'group')"
+    )
+    .run(
+      'act-r10',
+      iso(TURN_NOW - 5 * DAY + 30_000),
+      'turn:r10',
+      ROOM,
+      JSON.stringify({ opId: 'op-r10', name: 'react', phase: 'succeeded' })
+    );
+  try {
+    const found = actsOf(world, { i10: 0.9 }).find((one) => one.kind === 'intention' && one.id === 'i10');
+    const runs = found?.kind === 'intention' ? found.runs : [];
+    assert.deepEqual(
+      runs.map((one) => ({ sent: one.sent, acted: one.acted })),
+      [{ sent: 0, acted: { 'message.react.add': 1 } }]
+    );
+  } finally {
+    world.close();
+  }
+});
