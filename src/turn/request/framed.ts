@@ -344,5 +344,6 @@ export function framedBuild(given: RequestInput, steps: FramedSteps): BuildReque
     channelHandles: new Map([...built.channelHandleById].map(([id, handle]) => [handle, id])),
     refs: built.refs,
     recallRefs: built.recallRefs,
+    resolveRef: built.resolveRef,
   };
 }

@@ -30,6 +30,14 @@ test('the previous think renders through resolveRef too', () => {
   assert.doesNotMatch(text, /src:fake/);
 });
 
+test('a purpose in a line of <my_day> renders through resolveRef, with no identity left raw', () => {
+  // Bug: `<my_day>` prints an intention's purpose as stored, so a heartbeat reads `src:` identities it cannot use.
+  const myDay = ['Your day:', '[09:00] you set an intention: απάντησε στο src:fake:m77:1'];
+  const text = innerBlockOf({ ...EMPTY, myDay }, shippedLabels, resolveRef);
+  assert.ok(text.includes('απάντησε στο #12'), text);
+  assert.doesNotMatch(text, /src:fake/);
+});
+
 test("nothing of the persona's own state renders no text", () => {
   // Bug: an empty `<inner>` with empty subtags reaches the request.
   assert.equal(innerBlockOf(EMPTY, shippedLabels, resolveRef).trim(), '');

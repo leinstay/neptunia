@@ -162,6 +162,7 @@ export function addLine(
     at = AT,
     audience = { group: iface },
     turn = null,
+    revision,
   }: {
     id: string;
     iface: string;
@@ -172,6 +173,8 @@ export function addLine(
     audience?: Audience;
     /** The persona's turn that wrote the line, as a line they posted keeps it. */
     turn?: string | null;
+    /** The revision of the message the row holds, as an edit stores it; none when absent. */
+    revision?: number;
   }
 ): string {
   const self = author === 'self';
@@ -189,6 +192,7 @@ export function addLine(
         occurred_at: at,
         recorded_at: at,
         text,
+        ...(revision === undefined ? {} : { revision }),
         ...(turn === null ? {} : { turn_id: turn }),
         ...scopeOf(audience),
       },

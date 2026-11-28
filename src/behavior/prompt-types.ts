@@ -164,4 +164,6 @@ export type BuildRequestResult = {
   refs?: RequestRefs | null;
   /** The lines the numbers of `<recall>` name, taken into the turn's registry with the chat's numbers. */
   recallRefs?: Array<SearchRef>;
+  /** How the request reads a line's identity in a stored text, for a call's answer that quotes one. */
+  resolveRef?: (text: string) => string;
 };

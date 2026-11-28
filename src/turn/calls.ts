@@ -23,7 +23,7 @@ import type { NormalCall } from '../tools/tool-calls.ts';
 import type { SkillMap } from '../tools/types.ts';
 import { paceSettings } from './settings.ts';
 import { TOO_SLOW } from './timers.ts';
-import { targetOfSource } from './handles.ts';
+import { targetOfLine, targetOfSource } from './handles.ts';
 import type { Handles } from './handles.ts';
 
 // How many of the persona's posted messages keep the link to their turn's trigger in process
@@ -69,12 +69,14 @@ export function requesterOf(
   return { id: String(trigger.authorId), roleIds: roleIds.map(String) };
 }
 
-/** A line a memory.search of the turn quoted, as its handle resolves it. */
+/** A line a memory.search of the turn quoted or a read printed, as its handle resolves it. */
 export type SearchRef = {
   stored?: StoredSourceRef;
   n: number;
   id: string | number;
   placeId?: string | null;
+  /** A read's line: the interface of its place and the revision the read showed (1 when the line names none). */
+  read?: { iface: string; revision: number };
   authorId?: string | null;
   self?: boolean;
   deleted?: boolean;
@@ -357,9 +359,15 @@ export function searchHandles(draft: {
         if (ref.stored) (refs.bySourceId ??= new Map()).set(ref.stored.sourceId, ref);
         refs.next = Math.max(refs.next, ref.n + 1);
         // The turn's one registry holds the handle too, so a reference to it in the persona's stored words reads back.
-        const stored = ref.stored;
+        const { stored, read } = ref;
         if (stored && draft.handles)
           draft.handles.take(ref.n, 'search', targetOfSource(stored, String(stored.native?.messageId ?? ref.id)));
+        else if (read && typeof ref.placeId === 'string' && draft.handles)
+          draft.handles.take(
+            ref.n,
+            'read',
+            targetOfLine({ ...read, placeId: ref.placeId, messageId: String(ref.id), self: ref.self === true })
+          );
       }
     },
   };
@@ -634,6 +642,8 @@ export function lineIdentities(lines: ReadonlyArray<SearchRef>): Array<SearchRef
       ...(ref.authorId !== undefined ? { authorId: ref.authorId } : {}),
       ...(ref.self !== undefined ? { self: ref.self } : {}),
       ...(ref.deleted === true ? { deleted: true } : {}),
+      // A read's line, so a restored number still names it in a stored text.
+      ...(ref.read ? { read: { iface: ref.read.iface, revision: ref.read.revision } } : {}),
       ...(stored
         ? {
             stored: {

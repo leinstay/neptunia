@@ -67,6 +67,7 @@ import type {
   PlannedCall,
   SkillCalls,
 } from './skill-calls.ts';
+import { STORED_TEXT_SKILLS } from './skill-calls.ts';
 import { askedFor } from './triggers.ts';
 import { turnKindOf, waitsForErrand } from './request/frame.ts';
 import type { TriggerKind } from './triggers.ts';
@@ -359,6 +360,11 @@ export function createToolRound(ctx: ToolRoundContext): ToolRound {
     if (draft.lastThink) draft.finalThink = draft.lastThink;
   }
 
+  /** `text` with each line's identity as the turn's request reads it (src/turn/request/refs.ts), as it is without one. */
+  function readBack(draft: ToolRoundDraft | null | undefined, text: string): string {
+    return draft?.resolveRef ? draft.resolveRef(text) : text;
+  }
+
   /**
    * The open-intentions line of an inner turn's continuation (`labels.task.continueInnerOpen`,
    * `{list}`): the intentions the turn woke for (the wake's `intentionIds`, their records in
@@ -384,7 +390,11 @@ export function createToolRound(ctx: ToolRoundContext): ToolRound {
     const items = ids
       // A Set answers false for an id of another type.
       .filter((id) => id && !named.has(id as string) && byId.has(id))
-      .map((id) => `${String(id)}: ${oneLine(byId.get(id)?.purpose ?? '')}`);
+      // A purpose holds the identity of a line it meant, read as the request reads it.
+      .map((id) => {
+        const purpose = byId.get(id)?.purpose;
+        return `${String(id)}: ${oneLine(readBack(draft, typeof purpose === 'string' ? purpose : ''))}`;
+      });
     return items.length > 0 ? fill(template, { list: items.join('; ') }) : '';
   }
 
@@ -864,16 +874,18 @@ export function createToolRound(ctx: ToolRoundContext): ToolRound {
           },
           labels
         );
-      const resultTexts = results.map((result, i) =>
-        toolResultText(result, labels, {
+      const resultTexts = results.map((result, i) => {
+        const text = toolResultText(result, labels, {
           maxChars: resultCharsFor(result, hot.config),
           coerced: plans[i].coerced,
           // A skill result's rows are the catalogue rows skillsInventoryText renders.
           rowsText: (rows, words) =>
             skillsInventoryText(rows as Parameters<typeof skillsInventoryText>[0], words as object),
           reasonOf: detailOf,
-        })
-      );
+        });
+        // An intention's answer repeats its stored purpose, whose lines are identities now.
+        return STORED_TEXT_SKILLS.includes(String(result.skill)) ? readBack(draft, text) : text;
+      });
       const notice = !speak && heldItems > 0;
       const diagnostics = untoldDiagnostics(draft)
         .map((diagnostic) => diagnosticText(diagnostic, labels))

@@ -34,6 +34,7 @@ import type { PlaceLink } from '../../request/spatial.ts';
 import type { PhaseContext, PhaseParams } from '../context.ts';
 import type { Prepared } from '../request.ts';
 import { factPlaceOf } from './facts.ts';
+import { targetOfLine } from '../../handles.ts';
 import type { Handles } from '../../handles.ts';
 import { shuffled } from '../../../behavior/random.ts';
 import { drawFragments } from '../../../behavior/seeds.ts';
@@ -219,13 +220,11 @@ function registerHandles(
     const pulledPlace = request.pulledIds.get(messageId);
     const kind = pulledPlace ? 'pulled' : line?.replyParent === true ? 'parent' : 'chat';
     const revision = typeof line?.revision === 'number' && line.revision > 0 ? line.revision : 1;
-    handles.take(n, kind, {
-      sourceId: messageSourceId(iface, messageId, revision, line?.self === true ? 'said' : 'seen'),
-      iface,
-      placeId: pulledPlace ?? placeId,
-      messageId,
-      revision,
-    });
+    handles.take(
+      n,
+      kind,
+      targetOfLine({ iface, placeId: pulledPlace ?? placeId, messageId, revision, self: line?.self === true })
+    );
   }
 }
 
@@ -1167,6 +1166,8 @@ export async function buildTurnRequest(
   // The persona's `@handle` in a post, a read's authors and its places take the request's names for the rest of the
   // turn.
   draft.requestRefs = request.refs ?? null;
+  // A call's answer that prints a stored purpose reads its lines as the request does (src/turn/intention-notice.ts).
+  draft.resolveRef = request.resolveRef ?? null;
   // Every number of the request in the turn's one registry, so a reference in the persona's stored words reads back.
   if (draft.handles)
     registerHandles(draft.handles, request, history, {
