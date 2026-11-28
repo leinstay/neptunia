@@ -33,7 +33,8 @@
 // store runs it before its clamp: profiles and the private layer, server and
 // channel notes, lessons, self facts, the lorebook, recent notes and the
 // archive. The record, the journal and the meaning index keep links: they are
-// the record of what was said.
+// the record of what was said. `linksOf` reads the links of a text as `stripUrls` finds them, for the heartbeat's
+// notice, which matches a purpose's link with the persona's posted lines.
 
 import { URL_PATTERN } from './mentions.ts';
 import { isFiniteNumber } from './types.ts';
@@ -295,6 +296,14 @@ function urlTail(url: string): string {
     break;
   }
   return url.slice(end);
+}
+
+/**
+ * The http(s) links of `text` as written (src/memory/mentions.ts#URL_PATTERN), each without the punctuation that ends
+ * its sentence or bracket (see urlTail), in the order they stand.
+ */
+export function linksOf(text: string): Array<string> {
+  return [...text.matchAll(urlRegex())].map(([url]) => url.slice(0, url.length - urlTail(url).length));
 }
 
 /** One line a link was taken out of, tidied: empty pairs, doubled spaces and separators, a dangling end. */

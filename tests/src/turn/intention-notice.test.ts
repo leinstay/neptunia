@@ -207,6 +207,35 @@ test('a heartbeat intention for a direct chat the persona wrote first in lists t
   }
 });
 
+test('an earlier intention in a notice names the line its purpose meant, with no identity left raw', async () => {
+  // Bug: the notice prints the stored purpose as it is, so the persona reads `src:fake:r1:1` and cannot tell the line.
+  const world = concertWorld();
+  const record = {
+    id: 'h2',
+    purpose: `${CONCERT} reply to src:fake:r1:1`,
+    status: 'done',
+    createdAt: TURN_NOW - 3 * DAY,
+    origin: 'heartbeat',
+  };
+  writeIntentions(world.db, { op: 'archive', records: [record] }, new Date(TURN_NOW).toISOString());
+  try {
+    const run = await serviceTurn({
+      wake: serviceWake('heartbeat'),
+      answers: [toolAnswer(THINK, [call('intention.set', { due: '1h', text: `${CONCERT} ξανά` })]), '<skip/>'],
+      chat: null,
+      world,
+      embedNotice: embedder(),
+    });
+    assert.deepEqual(run.actions, ['intention.set:refused:intention-notice']);
+    const second = run.requests[1] ?? '';
+    const line = second.split('\n').find((one) => one.includes(`${CONCERT} reply to`)) ?? '';
+    assert.ok(line.includes('ΓΡΑΜΜΗ-ΤΟΥ-ΓΕΝΙΚΑ'), line);
+    assert.doesNotMatch(second, /src:fake:/);
+  } finally {
+    world.close();
+  }
+});
+
 test('in shadow mode the first call reads the notice and the confirming call is proposed', async () => {
   // Bug: shadow proposes the first call before the check, so the simulator never sees the notice a live turn reads.
   const run = await heartbeat(
@@ -240,11 +269,102 @@ test('an intention set in a chat turn near the same post is saved with no notice
   }
 });
 
+const VIDEO = 'https://video.example/watch?v=Αβγ12';
+const LINK_POST = `ΔΕΙΤΕ ΑΥΤΟ ${VIDEO}`;
+
+/** A heartbeat that proposes `purpose` over the concert world and a post of the persona's of `post` ten days ago. */
+async function linkHeartbeat(purpose: string, post = LINK_POST) {
+  const world = concertWorld();
+  const at = new Date(TURN_NOW - 10 * DAY).toISOString();
+  addLine(world.db, { id: 'link1', iface: 'fake', place: 'fake:channel:c2', author: 'self', text: post, at });
+  const { bytes, scale, norm } = quantize(vectorOf(post));
+  world.db
+    .prepare(
+      `INSERT INTO vectors (source_rowid, item_id, chunk_key, model, dims, scale, norm, bytes, occurred_at, kind, place_id)
+       VALUES ((SELECT rowid FROM sources WHERE id = 'link1'), 'link1', 'record:link1:1', ?, 4, ?, ?, ?, ?, 'record',
+         'fake:server:g1')`
+    )
+    .run(MODEL ?? '', scale, norm, new Uint8Array(bytes.buffer), at);
+  try {
+    return await serviceTurn({
+      wake: serviceWake('heartbeat'),
+      answers: [toolAnswer(THINK, [call('intention.set', { due: '1h', text: purpose })]), '<skip/>'],
+      chat: null,
+      world,
+      embedNotice: embedder(),
+    });
+  } finally {
+    world.close();
+  }
+}
+
+test("a purpose that holds the link of a post of the persona's far by meaning is noticed and shows the post", async () => {
+  // Bug: a repost of the same link is found by meaning alone, and a short line that is mostly a link misses the limit.
+  const run = await linkHeartbeat(`${GARDENING} ${VIDEO}`);
+  assert.deepEqual(run.actions, ['intention.set:refused:intention-notice']);
+  const [, second] = run.requests;
+  assert.ok(second?.includes(LINK_POST), 'the second request shows the post');
+});
+
+test('a link a full stop or a closing bracket ends in the purpose still matches the post', async () => {
+  // Bug: the punctuation that closes the purpose's sentence is read as part of the link, so the post never matches.
+  for (const purpose of [`${GARDENING} ${VIDEO}.`, `${GARDENING} (${VIDEO})`]) {
+    const run = await linkHeartbeat(purpose);
+    assert.deepEqual(run.actions, ['intention.set:refused:intention-notice'], purpose);
+  }
+});
+
+test('a purpose that holds another link of the same site is saved with no notice', async () => {
+  // Bug: links are matched by their site or as a part of a text, so another video of the site reads as a repost.
+  const run = await linkHeartbeat(`${GARDENING} https://video.example/watch?v=Δεζ34`);
+  assert.deepEqual(run.actions, ['intention.set:executed:ok']);
+});
+
+test('a post near the purpose by meaning that holds its link as well is shown once', async () => {
+  // Bug: the post found by its link and by its vector takes two items of the notice, saying the same thing twice.
+  const post = `${OLD_POST} ${VIDEO}`;
+  const run = await linkHeartbeat(`${CONCERT} ${VIDEO}`, post);
+  const second = run.requests[1] ?? '';
+  assert.equal(second.split(post).length - 1, 1, second);
+});
+
+test("a line of the persona's in a notice reads a line identity its stored text holds as the request reads it", () => {
+  // Bug: a posted line stores the line it answered as an identity, and the notice, a link match among its finds,
+  // prints that identity raw.
+  const after = { answers: 0, answeredBy: [], lines: 0, direct: false, people: 0 };
+  const act: PastAct = {
+    kind: 'line',
+    id: 'l1',
+    score: 1,
+    at: TURN_NOW,
+    placeId: 'c1',
+    text: 'see https://example.org/a after src:fake:m77:1',
+    after,
+  };
+  const labels = { heartbeat: { notice: { line: '{text}', noAnswer: 'NA', dayQuiet: 'DQ' } } };
+  const text = noticeText([act], {
+    id: 'notice-1',
+    labels,
+    timezone: 'UTC',
+    placeName: (id) => id,
+    personName: () => null,
+    resolveRef: (given) => given.replaceAll('src:fake:m77:1', '#12'),
+  });
+  assert.ok(text.includes('see https://example.org/a after #12'), text);
+});
+
 /** The notice of one intention of `status` that no run carried, under labels that mark which wording was chosen. */
 function noRunNotice(status: string): string {
   const act: PastAct = { kind: 'intention', id: 'i1', score: 0.9, at: TURN_NOW, status, purpose: 'Π', runs: [] };
   const labels = { heartbeat: { notice: { intention: '{state}', notRun: 'NOT-YET', noRunRecorded: 'NO-RECORD' } } };
-  return noticeText([act], { id: 'notice-1', labels, timezone: 'UTC', placeName: (id) => id, personName: () => null });
+  return noticeText([act], {
+    id: 'notice-1',
+    labels,
+    timezone: 'UTC',
+    placeName: (id) => id,
+    personName: () => null,
+    resolveRef: (text) => text,
+  });
 }
 
 test('a closed intention no run names says the record holds no turn, and an open one that it is not carried out yet', () => {
@@ -281,6 +401,7 @@ function runsNotice(runs: Array<PastRun>, status = 'done'): string {
     timezone: 'UTC',
     placeName: (id) => id,
     personName: () => null,
+    resolveRef: (text) => text,
   });
 }
 

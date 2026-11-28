@@ -160,7 +160,25 @@ function withPlaceNamed(args: Record<string, unknown>, refs: RequestRefs | null)
 }
 
 /** The skills whose `text` is stored as a record of the persona: an intention made or changed. */
-const STORED_TEXT_SKILLS: ReadonlyArray<string> = ['intention.set', 'intention.update'];
+export const STORED_TEXT_SKILLS: ReadonlyArray<string> = ['intention.set', 'intention.update'];
+/**
+ * An `intention.set` whose purpose holds a `#n` that names no line of the turn: refused with those numbers (`{numbers}`),
+ * since storing the purpose would cut them (src/turn/handles.ts) and the intention would lose the line it meant. Null
+ * for any other call, the other stored texts keep the cut.
+ */
+function unnamedRefusal(resolved: Resolved, handles: Handles | null | undefined): Refusal | null {
+  const text = resolved.args?.text;
+  if (resolved.skill !== 'intention.set' || typeof text !== 'string' || !handles) return null;
+  const unnamed = handles.unnamed(text);
+  if (unnamed.length === 0) return null;
+  return {
+    ok: false,
+    code: CODE.UNKNOWN_NUMBER,
+    reason: 'purpose',
+    values: { numbers: unnamed.map((n) => `#${n}`).join(', ') },
+  };
+}
+
 /** How much sooner the errand's own wait ends than the call's timeout, so its answer, not the timeout's, comes back. */
 const ERRAND_WAIT_MARGIN_MS = 1000;
 
@@ -206,6 +224,8 @@ export type CallsDraft = NonNullable<Parameters<JournalNotes['journalOp']>[0]> &
     frameRefs?: PostRefs | null;
     /** The request's people and places for the rest of the turn (src/behavior/handles.ts#handleBook). */
     requestRefs?: RequestRefs | null;
+    /** How the request reads a line's identity in a stored text back (src/turn/request/refs.ts#refResolverOf). */
+    resolveRef?: ((text: string) => string) | null;
     /** The persona's skills the tools array offered, name to the version offered (src/turn/phases/request/build.ts). */
     offeredSkills?: Map<string, string>;
     /** The skills the persona read in this turn, each as first read: a second call answers from here. */
@@ -462,6 +482,8 @@ export function createSkillCalls(ctx: SkillCallsContext): SkillCalls {
         const handle = refs ? refs.personHandle(key) : null;
         return handle !== null && refs?.targets.has(handle) ? `@${handle}` : null;
       },
+      // A purpose's line as `<intentions>` of the request reads it: its `#n` there, else its quote.
+      resolveRef: draft.resolveRef ?? ((text) => text),
     });
     return { plan: planned, answer: { status: 'refused', code: CODE.INTENTION_NOTICE, data: { text } } };
   }
@@ -587,7 +609,7 @@ export function createSkillCalls(ctx: SkillCallsContext): SkillCalls {
     { channel, envelope, draft = null }: { channel: CallChannel; envelope: CallEnvelope; draft?: CallsDraft | null }
   ): ReturnType<typeof checkSkill> {
     const wakeKind = wakeOf(draft)?.kind;
-    const verdict = checkSkill({
+    const gate = checkSkill({
       skill: resolved.skill,
       args: resolved.args,
       principal: PERSONA,
@@ -608,6 +630,7 @@ export function createSkillCalls(ctx: SkillCallsContext): SkillCalls {
         ...(errands ? { tasks: { budget: (agent: unknown) => errands.budget({ agent }) } } : {}),
       },
     });
+    const verdict = gate.ok ? (unnamedRefusal(resolved, draft?.handles) ?? gate) : gate;
     if (!verdict.ok)
       log.info('skill: refused', {
         skill: resolved.skill,
@@ -780,20 +803,29 @@ export function createSkillCalls(ctx: SkillCallsContext): SkillCalls {
   }
 
   /**
+   * The delivery a wake turn's hold kept a call's send under (the call's key), for its mark and its closing line, which
+   * read as the delivery ended (src/turn/journal-notes.ts#settledMark); none for a call whose send was not held.
+   */
+  function heldOf(result: CallResult, envelope: CallEnvelope): { held?: string } {
+    return result.code === CODE.HELD && envelope.idempotencyKey ? { held: envelope.idempotencyKey } : {};
+  }
+
+  /**
    * What a held call's sends are for: its skill, and for a `message.create` the said line its post becomes once it is
-   * sent, with the fields a sent post's line takes in runCall (the persona's text as resolved, the reply, the replied
+   * sent, with the fields a sent post's line takes in runCall (the persona's text with each `#n` as its line's identity, the reply, the replied
    * author and the members the rendering mentioned).
    */
   function heldNoteOf(
     skill: string,
     resolved: Resolved,
-    { dmChat, rendered }: { dmChat: boolean; rendered: RenderedPost | null }
+    { dmChat, rendered, handles }: { dmChat: boolean; rendered: RenderedPost | null; handles: Handles | null }
   ): HeldNote {
     const args: Obj = resolved.args ?? {};
     const said =
       skill === 'message.create' && typeof args.text === 'string'
         ? {
-            text: args.text,
+            // Kept past the turn, so a `#n` in the words is the identity of its line (src/turn/handles.ts).
+            text: handles ? handles.canonical(args.text) : args.text,
             // A resolved `reply` is a message id (src/tools/executors.ts#resolveCall).
             replyId: typeof args.reply === 'string' ? args.reply : null,
             repliedAuthorId: typeof resolved.repliedAuthorId === 'string' ? resolved.repliedAuthorId : null,
@@ -989,7 +1021,7 @@ export function createSkillCalls(ctx: SkillCallsContext): SkillCalls {
         // A post the hold kept goes out when the wake completes: the persona is told so, and it has no message yet.
         const key = envelope.idempotencyKey;
         if (result.status === 'ok' && inner?.hold && key && inner.hold.countUnder(key) > 0) {
-          inner.hold.note(key, heldNoteOf(skill, resolvedCall, { dmChat, rendered }));
+          inner.hold.note(key, heldNoteOf(skill, resolvedCall, { dmChat, rendered, handles: draft?.handles ?? null }));
           result = { status: 'ok', code: CODE.HELD, data: { text: heldUntilEnd() } };
         }
       }
@@ -1029,7 +1061,8 @@ export function createSkillCalls(ctx: SkillCallsContext): SkillCalls {
     });
     const kept = lookup ? { lookup } : {};
     if (op.opId) {
-      if (result.status === 'ok') await op.succeeded({ ...journalResultOf(result), ...kept });
+      if (result.status === 'ok')
+        await op.succeeded({ ...journalResultOf(result), ...kept, ...heldOf(result, envelope) });
       else if (result.status === 'unknown')
         await op.unknown({ code: result.code ?? null, ...valuesOf(result), ...kept });
       else
@@ -1130,6 +1163,7 @@ export function createSkillCalls(ctx: SkillCallsContext): SkillCalls {
       searched: (skills ?? defaultSkills()).get(skill)?.kind === 'read' ? idText(args.place) : null,
       postedId: posted?.id ?? null,
       posted: turnPosts,
+      ...heldOf(result, envelope),
       // The main arguments the call ran with, for the mark's line (src/tools/call-args.ts), a place as the request names it.
       args: callArgsText(skill, withPlaceNamed(args, draft?.requestRefs ?? null)),
     });

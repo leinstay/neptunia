@@ -1,13 +1,19 @@
 // The turn's one handle registry (`draft.handles`): every `#n` a request issues, the chat lines, the reply parents, the
-// pulled lines and the search handles above the floor, each to the line it names. A reference in the persona's words
-// means nothing outside the request that numbered it, so when their words leave the turn into a durable row (their
-// think in the journal, their posted line in the record, an intention, a skill action's arguments) `canonical` replaces
-// each reference by the line's identity, `src:<iface>:<message id>:<revision>`, and cuts a number that names nothing.
+// pulled lines, the lines a read printed and the search handles above the floor, each to the line it names. A reference
+// in the persona's words means nothing outside the request that numbered it, so when their words leave the turn into a
+// durable row (their think in the journal, their posted line in the record, an intention, a skill action's arguments)
+// `canonical` replaces each reference by the line's identity, `src:<iface>:<message id>:<revision>`, and cuts a number
+// that names nothing.
 // The identity is written from the target's interface, message id and revision, the columns of the line's source row,
 // never from the text of its source id. Pure apart from the registry's own map.
 
-/** What issued a number: a line of `<chat>`, a reply parent, a line of a pulled channel, a search handle. */
-export type HandleKind = 'chat' | 'parent' | 'pulled' | 'search';
+import { messageSourceId } from '../memory/db/ids.ts';
+
+/**
+ * What issued a number: a line of `<chat>`, a reply parent, a line of a pulled channel, a line a read printed
+ * (`conversation.read`), a search handle.
+ */
+export type HandleKind = 'chat' | 'parent' | 'pulled' | 'read' | 'search';
 
 /**
  * The line a number names: its memory source id, its interface (null when no row holds one), its place, the platform's
@@ -34,6 +40,8 @@ export type Handles = {
    * cut out of `cut()`, for a second copy of a text whose cuts another call already counts.
    */
   canonical(text: string, options?: { count?: boolean }): string;
+  /** The numbers of `text` that name no line, each once, in the order they stand: the ones `canonical` would cut. */
+  unnamed(text: string): Array<number>;
   /** How many numbers `canonical` cut since the registry was made, for the turn's log line. */
   cut(): number;
 };
@@ -77,6 +85,27 @@ export function targetOfSource(
   };
 }
 
+/**
+ * The target of a chat line a request or a read showed, by the platform's message id: the source a line of that message
+ * is stored under, the persona's own `said` and anyone else's `seen`, at `revision`.
+ */
+export function targetOfLine(line: {
+  iface: string;
+  placeId: string;
+  messageId: string;
+  revision: number;
+  self: boolean;
+}): HandleTarget {
+  const { iface, placeId, messageId, revision } = line;
+  return {
+    sourceId: messageSourceId(iface, messageId, revision, line.self ? 'said' : 'seen'),
+    iface,
+    placeId,
+    messageId,
+    revision,
+  };
+}
+
 /** A new, empty registry for one turn. */
 export function createHandles(): Handles {
   const byNumber = new Map<number, HandleTarget & { kind: HandleKind }>();
@@ -106,6 +135,10 @@ export function createHandles(): Handles {
         if (count) cutCount += 1;
         return '';
       });
+    },
+    unnamed(text) {
+      const numbers = [...text.matchAll(REFERENCE)].map((match) => Number(match[2]));
+      return [...new Set(numbers.filter((n) => !byNumber.has(n)))];
     },
     cut: () => cutCount,
   };

@@ -322,6 +322,16 @@ function succeededIdOf(record: StoredRecord) {
   return typeof id === 'string' && id ? id : null;
 }
 
+/** The key of the delivery a wake turn held a call's send under, as its `succeeded` line keeps it; else null. */
+function heldKeyOf(record: unknown): string | null {
+  const result: unknown = Reflect.get(Object(record), 'result');
+  const key: unknown = Reflect.get(Object(result), 'held');
+  return typeof key === 'string' && key ? key : null;
+}
+
+/** The `held` field of a mark for a held send's delivery key, none without one. */
+const heldPart = (key: string | null | undefined): { held?: string } => (key ? { held: key } : {});
+
 /** A call result's status as a closing line keeps it (`ok`, `not_configured`, ...). */
 const CALL_STATUS_RE = /^[a-z_]{1,32}$/;
 
@@ -332,7 +342,8 @@ const CALL_STATUS_RE = /^[a-z_]{1,32}$/;
  * `placeId` the channel of its turn (the operation's scope), `at` the time of its last line
  * (epoch ms), `skill` its `input.skill`, `status` the closing line's: `ok` for `succeeded`,
  * `unknown` for `unknown`, a `failed` line's `result.status` (`failed` when it has none: an older
- * line), `unknown` with no closing line; `code` and `reason` of a `failed` or `unknown` closing
+ * line), `unknown` with no closing line; `held` the key of the delivery a wake turn held its send under, from a
+ * `succeeded` line that keeps one (src/turn/journal-notes.ts reads the delivery); `code` and `reason` of a `failed` or `unknown` closing
  * line's `result`, each only when that line has it (src/tools/executors.ts#outcomeDetail reads
  * them); `target` its `started` line's ids (`{ messageId, placeId
  * }`: `message`, else `reply`; null fields when unknown), `postedId` the message it posted
@@ -359,6 +370,7 @@ export function callMarksOf(records: Array<unknown>): {
     else if (record.kind === 'action') addPosted(record.turnId, succeededIdOf(record));
   }
   const ops = new Map(); // opId -> what its lines said
+  const heldBy = new Map<unknown, string | null>(); // what an operation's lines said -> its held send's delivery key
   // A call an inner turn only proposed (shadow mode, src/behavior/inner.ts) never ran: no mark.
   const shadowOps = new Set(
     list
@@ -384,8 +396,10 @@ export function callMarksOf(records: Array<unknown>): {
     op.placeId = text(record.scope?.channel) ?? op.placeId;
     op.skill = currentToolName(text(record.input?.skill)) ?? op.skill;
     if (record.target && typeof record.target === 'object') op.target = record.target;
-    if (record.phase === 'succeeded') op.status = 'ok';
-    else if (record.phase === 'unknown') op.status = 'unknown';
+    if (record.phase === 'succeeded') {
+      op.status = 'ok';
+      heldBy.set(op, heldKeyOf(record));
+    } else if (record.phase === 'unknown') op.status = 'unknown';
     else if (record.phase === 'failed')
       op.status = CALL_STATUS_RE.test(String(record.result?.status ?? '')) ? record.result.status : 'failed';
     // Why a call that did not work did not: its code and the machine reason (a schema path, an option name).
@@ -421,6 +435,7 @@ export function callMarksOf(records: Array<unknown>): {
       target,
       postedId: op.postedId,
       posted: [...(postedByTurn.get(op.turnId) ?? [])],
+      ...heldPart(heldBy.get(op)),
     });
     if (op.postedId && target.placeId && target.placeId !== op.placeId) postedFrom.push([op.postedId, op.placeId]);
   }
@@ -468,7 +483,8 @@ function storedOfKept(value: unknown): object | null {
 
 /**
  * The lines a closing line kept for its lookup's numbers (src/turn/calls.ts#lineIdentities), each as the turn's registry
- * holds a line: its number, message id, place, author, whether it is the persona's or deleted, and its stored source. A
+ * holds a line: its number, message id, place, author, whether it is the persona's or deleted, the interface and
+ * revision of a read's line, and its stored source. A
  * line with no whole number or no id is left out.
  */
 function keptLines(value: unknown): Array<object> {
@@ -478,6 +494,11 @@ function keptLines(value: unknown): Array<object> {
     const id = line.id;
     if (typeof id !== 'string' && !isFiniteNumber(id)) return [];
     const stored = storedOfKept(line.stored);
+    const read = isObject(line.read) ? line.read : null;
+    const readKept =
+      read !== null && typeof read.iface === 'string' && isIntegerNumber(read.revision) && read.revision > 0
+        ? { read: { iface: read.iface, revision: read.revision } }
+        : {};
     return [
       {
         n: line.n,
@@ -486,6 +507,7 @@ function keptLines(value: unknown): Array<object> {
         ...(line.authorId !== undefined ? { authorId: textOrNull(line.authorId) } : {}),
         ...(typeof line.self === 'boolean' ? { self: line.self } : {}),
         ...(line.deleted === true ? { deleted: true } : {}),
+        ...readKept,
         ...(stored ? { stored } : {}),
       },
     ];

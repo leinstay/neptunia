@@ -10,6 +10,7 @@
 
 import { HEARTBEAT_ORIGIN } from '../../intentions/model.ts';
 import { SKILL_DEFINITIONS } from '../../tools/definitions.ts';
+import { linksOf } from '../clamp.ts';
 import type { Db } from './types.ts';
 
 /**
@@ -113,6 +114,8 @@ export type Done = {
   turnId: string | null;
   /** Whether the turn's context may read the row it came from. */
   seen: boolean;
+  /** The key of the delivery a wake turn's hold kept the call's send under, null for a call that sent nothing held. */
+  held: string | null;
 };
 
 /**
@@ -142,8 +145,9 @@ function opDone(base: RowBase, extra: Record<string, unknown>, seen: Map<string,
   if (opId) seen.set(opId, known);
   const op = textOf(extra.name);
   if (extra.phase !== 'succeeded' || !op || !LISTED_OPS.has(op)) return null;
-  if (!opId) return { ...base, op, skill: null, target: null };
-  return { ...base, op, skill: op === 'skill' ? known.skill : null, target: known.target };
+  const held = textOf(objectOf(extra.result).held);
+  if (!opId) return { ...base, op, skill: null, target: null, held };
+  return { ...base, op, skill: op === 'skill' ? known.skill : null, target: known.target, held };
 }
 
 /** The executed actions an `inner` line lists. */
@@ -151,16 +155,22 @@ function innerDone(base: RowBase, extra: Record<string, unknown>): Array<Done> {
   const done: Array<Done> = [];
   for (const entry of Array.isArray(extra.actions) ? (extra.actions as Array<Record<string, unknown>>) : []) {
     if (entry?.status !== 'executed' || entry.result !== 'ok' || typeof entry.skill !== 'string') continue;
-    done.push({ ...base, op: 'skill', skill: entry.skill, target: channelOf(entry.target) });
+    done.push({ ...base, op: 'skill', skill: entry.skill, target: channelOf(entry.target), held: null });
   }
   return done;
 }
 
+/** Whether the delivery `key` of a held send went out. */
+const heldSent = (db: Db, key: string): boolean =>
+  db.prepare('SELECT state FROM deliveries WHERE key = ?').get(key)?.state === 'sent';
+
 /**
  * The calls of the journal's `day` rows: each operation that succeeded once, at its closing line, and each executed
- * action of an inner turn's `inner` line.
+ * action of an inner turn's `inner` line. A call whose send a wake turn held counts once its delivery is `sent`
+ * (src/behavior/inner/deliveries.ts): a send that failed, whose outcome is unknown or that never left is no call that
+ * went through.
  */
-export function callsOfRows(rows: ReadonlyArray<Record<string, unknown>>): Array<Done> {
+export function callsOfRows(db: Db, rows: ReadonlyArray<Record<string, unknown>>): Array<Done> {
   const seen = new Map<string, OpSeen>();
   const ops: Array<Done> = [];
   const inner: Array<Done> = [];
@@ -180,7 +190,9 @@ export function callsOfRows(rows: ReadonlyArray<Record<string, unknown>>): Array
   // An inner turn's action that its own operation already lists stays once.
   const key = (one: Done): string => `${one.turnId ?? ''}\u0000${one.skill ?? ''}`;
   const listed = new Set(ops.filter((one) => one.turnId).map(key));
-  return [...ops, ...inner.filter((one) => !one.turnId || !listed.has(key(one)))].sort((a, b) => a.at - b.at);
+  return [...ops, ...inner.filter((one) => !one.turnId || !listed.has(key(one)))]
+    .filter((one) => one.held === null || heldSent(db, one.held))
+    .sort((a, b) => a.at - b.at);
 }
 
 /** A stored record's fields the window reads, null for a record without an id or a purpose. */
@@ -257,19 +269,52 @@ function nearLines(
   for (const row of rows) {
     const score = cosine(row, vector, queryNorm);
     const id = String(row.id);
-    const at = momentOf(row.occurred_at);
-    if (score < minScore || at === null || (best.get(id)?.score ?? -1) >= score) continue;
-    best.set(id, {
-      kind: 'line',
-      id,
-      score,
-      at,
-      placeId: String(row.place_id),
-      nativeId: String(row.native_id),
-      text: (row.scope_kind === 'dm' && !openPrivate) || typeof row.text !== 'string' ? null : row.text,
-    });
+    const found = foundLineOf(row, { score, openPrivate });
+    if (score < minScore || found === null || (best.get(id)?.score ?? -1) >= score) continue;
+    best.set(id, found);
   }
   return [...best.values()];
+}
+
+/** A `sources` row of the persona's line as a found line of `score`, null for a row with no moment. */
+function foundLineOf(
+  row: Record<string, unknown>,
+  { score, openPrivate }: { score: number; openPrivate: boolean }
+): FoundLine | null {
+  const at = momentOf(row.occurred_at);
+  if (at === null) return null;
+  return {
+    kind: 'line',
+    id: String(row.id),
+    score,
+    at,
+    placeId: String(row.place_id),
+    nativeId: String(row.native_id),
+    text: (row.scope_kind === 'dm' && !openPrivate) || typeof row.text !== 'string' ? null : row.text,
+  };
+}
+
+/**
+ * The persona's lines that hold one of `links` as written (src/memory/clamp.ts#linksOf), newest first, each at score 0.
+ * The trigram index `sources_tri` finds the rows whose text holds a link as a part, and each row's own links decide,
+ * so a longer link a link begins is no match.
+ */
+function linkedLines(
+  db: Db,
+  { links, openPrivate }: { links: ReadonlyArray<string>; openPrivate: boolean }
+): Array<FoundLine> {
+  const wanted = new Set(links);
+  const match = [...wanted].map((link) => `"${link.replaceAll('"', '""')}"`).join(' OR ');
+  return db
+    .prepare(
+      `SELECT s.id, s.native_id, s.place_id, s.occurred_at, s.text, s.scope_kind
+       FROM sources_tri JOIN sources s ON s.rowid = sources_tri.rowid
+       WHERE sources_tri MATCH ? AND s.kind = 'said' AND s.author_kind = 'self' AND s.retired_at IS NULL
+       ORDER BY s.occurred_at DESC`
+    )
+    .all(match)
+    .filter((row) => typeof row.text === 'string' && linksOf(row.text).some((link) => wanted.has(link)))
+    .flatMap((row) => foundLineOf(row, { score: 0, openPrivate }) ?? []);
 }
 
 /**
@@ -449,7 +494,7 @@ function actedOf(db: Db, run: Record<string, unknown>, note: TurnNote | undefine
     )
     .all(String(run.started_at), String(run.finished_at), String(run.id));
   const acted: Record<string, number> = {};
-  for (const one of callsOfRows(note ? [...rows, note.row] : rows)) {
+  for (const one of callsOfRows(db, note ? [...rows, note.row] : rows)) {
     const skill = reachingOf(one);
     if (skill !== null) acted[skill] = (acted[skill] ?? 0) + 1;
   }
@@ -522,10 +567,11 @@ function turnsSince(
 }
 
 /**
- * The persona's lines and intentions near a purpose, best first, at most `limit`: a line whose stored vector of `model`
- * lies at `nearLine` or nearer to `vector`, and an intention whose score in `intentionScores` lies at `nearIntention`
- * or nearer. A line comes with what followed it, an intention with the runs that carried it, each with what followed
- * what it sent, read up to `now`.
+ * The persona's lines and intentions near a purpose, at most `limit`: first the lines that hold one of the purpose's
+ * `links`, at any cosine, then best first a line whose stored vector of `model` lies at `nearLine` or nearer to
+ * `vector`, and an intention whose score in `intentionScores` lies at `nearIntention` or nearer. A line found both ways
+ * stands once, first, with its cosine. A line comes with what followed it, an intention with the runs that carried it,
+ * each with what followed what it sent, read up to `now`.
  */
 export function pastActsOf(
   db: Db,
@@ -535,28 +581,35 @@ export function pastActsOf(
     intentionScores: ReadonlyMap<string, number>;
     nearIntention: number;
     nearLine: number;
+    /** The links the purpose holds as written (src/memory/clamp.ts#linksOf), [] for none. */
+    links: ReadonlyArray<string>;
     limit: number;
     now: number;
     /** `context.memory.openPrivate`: a line of the persona's in a direct chat keeps its text. */
     openPrivate?: boolean;
   }
 ): Array<PastAct> {
+  const openPrivate = input.openPrivate === true;
   const intentions = [...input.intentionScores]
     .filter(([, score]) => score >= input.nearIntention)
     .flatMap(([id, score]) => {
       const stored = storedIntention(db, id);
       return stored === null ? [] : [{ stored, score }];
     });
+  const byMeaning = nearLines(db, { ...input, minScore: input.nearLine, openPrivate });
+  const scoreOf = new Map(byMeaning.map((line) => [line.id, line.score]));
+  const byLink = (input.links.length > 0 ? linkedLines(db, { links: input.links, openPrivate }) : []).map((line) => {
+    const score = scoreOf.get(line.id) ?? line.score;
+    return { score, line: { ...line, score }, intention: null };
+  });
+  const linked = new Set(byLink.map(({ line }) => line.id));
   const near = [
-    ...nearLines(db, { ...input, minScore: input.nearLine, openPrivate: input.openPrivate === true }).map((line) => ({
-      score: line.score,
-      line,
-      intention: null,
-    })),
-    ...intentions.map((one) => ({ score: one.score, line: null, intention: one })),
-  ]
-    .sort((a, b) => b.score - a.score)
-    .slice(0, input.limit);
+    ...byLink,
+    ...[
+      ...byMeaning.filter((line) => !linked.has(line.id)).map((line) => ({ score: line.score, line, intention: null })),
+      ...intentions.map((one) => ({ score: one.score, line: null, intention: one })),
+    ].sort((a, b) => b.score - a.score),
+  ].slice(0, input.limit);
   const nearIntentions = near.flatMap(({ intention }) => (intention ? [intention.stored] : []));
   const runs =
     nearIntentions.length > 0

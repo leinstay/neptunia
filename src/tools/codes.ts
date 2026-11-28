@@ -14,7 +14,7 @@
 // `partial`, `unknown`); `group` where the wording
 // lives (`skill`, `wake`, `internal`, `ok`); `params` the values the label may name (`{status}`:
 // an HTTP status, `{what}`: what timed out or ran out, `{feature}`: what is not set up, `{ability}` and `{why}`: the
-// ability a down model role serves and why it is down). A value of any but `status` is a key of
+// ability a down model role serves and why it is down, `{numbers}`: the `#n` of a purpose that name no line). A value of any but `status` is a key of
 // `labels.tools.result.params.<param>` (else the value as it is).
 
 import { idText, objOf } from './types.ts';
@@ -80,6 +80,8 @@ export const CATALOGUE = Object.freeze({
   'unknown-op': skill('invalid'),
   'unknown-member': skill('invalid'),
   'unknown-message': skill('invalid'),
+  // An intention.set whose purpose holds a `#n` that names no line of the turn (src/turn/skill-calls.ts#unnamedRefusal).
+  'unknown-number': skill('invalid', ['numbers']),
   'message-deleted': skill('invalid'),
   'held-message': skill('invalid'),
   'unknown-file': skill('invalid'),
@@ -167,6 +169,8 @@ export const CATALOGUE = Object.freeze({
   'gif-failed': skill('partial'),
   'no-result': skill('failed'),
   'send-failed': skill('failed'),
+  // A reply the platform refused because the message it answers is gone: the interface's port answers with it.
+  'reply-gone': skill('failed'),
   'link-closed': skill('unknown'),
   // A post with files to the command line chat while no chat is open (src/interface/cli-chat.ts).
   'chat-closed': skill('failed'),

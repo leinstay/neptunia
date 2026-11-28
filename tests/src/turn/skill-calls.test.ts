@@ -1022,6 +1022,26 @@ describe('on the fake interface', () => {
     assert.ok(code !== undefined && code !== '' && code !== 'ok', action);
   });
 
+  test('an intention.set whose purpose names a number no line carries is refused with that number and saves nothing', async () => {
+    // Bug: the number is cut when the purpose is stored, so the intention keeps a reply with no line to reply to.
+    const run = await serviceTurn({
+      wake: serviceWake('heartbeat'),
+      answers: [
+        toolAnswer(THINK, [call('intention.set', { due: '1h', text: 'reply to #7 and #9 about the garden' })]),
+        toolAnswer(THINK, [call('intention.set', { due: '1h', text: 'ask Ελένη about the garden' })]),
+        '<skip/>',
+      ],
+      chat: null,
+    });
+    assert.deepEqual(run.actions, ['intention.set:refused:unknown-number', 'intention.set:executed:ok']);
+    const [, afterRefusal = ''] = run.requests;
+    assert.ok(afterRefusal.includes('#7, #9'), 'the persona reads the numbers that name no line');
+    assert.deepEqual(
+      run.intentions.list({ all: true }).map((intention) => intention.purpose),
+      ['ask Ελένη about the garden']
+    );
+  });
+
   test('a <msg> in a heartbeat carries heartbeat-only', async () => {
     // Bug: a message with no destination goes to a stand-in or to the room the wake rode on.
     // Changed: the expectation was destination-required. The heartbeat's own limit answers before a tag's refusal, so a

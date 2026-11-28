@@ -22,11 +22,19 @@ import '../../../src/tools/operations/index.ts';
 import { withCapturedLogs } from '../../fixtures/capture-logs.ts';
 import { chainsOnDefaults } from '../../fixtures/chains.ts';
 import { wrongly } from '../../fixtures/loose-types.ts';
+import { addLine } from '../../fixtures/memory-db/mind-world.ts';
 import type { World } from '../../fixtures/memory-db/mind-world.ts';
 import { openTestMemorySync } from '../../fixtures/memory-db/service.ts';
 import { OWNER_PERSON } from '../../fixtures/owner-accounts.ts';
 import { channel, privateChannel } from '../../fixtures/reads-rig.ts';
-import { blockOf, SERVICE_CONTEXT, serviceWorld, TURN_NOW } from '../../fixtures/service-turn.ts';
+import {
+  blockOf,
+  SERVICE_CONTEXT,
+  serviceTurn,
+  serviceWake,
+  serviceWorld,
+  TURN_NOW,
+} from '../../fixtures/service-turn.ts';
 import { shippedLabels } from '../../fixtures/shipped-labels.ts';
 import { call, completionOf, toolAnswer } from '../../fixtures/tool-answers.ts';
 import { onWorld, useIface, world } from '../../fixtures/turn-world.ts';
@@ -681,5 +689,94 @@ describe('a reply turn after a restart', () => {
     const result = afterTask(second[1] ?? '');
     assert.equal(countOf(result, GARDEN.eleni), 1, result);
     assert.equal(countOf(result, GARDEN.persona), 0, 'the call read the line the number names and no other');
+  });
+
+  test("a number of <recall> after a restart keeps its line in the persona's stored think", async () => {
+    // Bug: the journal keeps a read's line without what names it in a stored text, so after a restart the number
+    // `<recall>` shows is cut from the think and the next turn has no line to go back to.
+    const mind = serviceWorld();
+    try {
+      const [, , third = []] = await replyLives({
+        mind,
+        restartBefore: 1,
+        steps: [
+          { trigger: { id: 'r2', text: 'τι γράφουν στον κήπο;', at: TURN_NOW - 4 * MIN }, answers: [READ_GARDEN, SAY] },
+          {
+            trigger: { id: 'r3', text: 'τι είπε η Ελένη;', at: TURN_NOW - 3 * MIN },
+            answers: [
+              (request: string) =>
+                `<think>STEP 4. So: answer ${numberOf(blockOf(request, 'recall'), GARDEN.eleni) ?? '#0'} later.</think><msg>γεια</msg>`,
+            ],
+          },
+          { trigger: { id: 'r4', text: 'λοιπόν;', at: TURN_NOW - MIN }, answers: [SAY] },
+        ],
+      });
+      const think = blockOf(third[0] ?? '', 'previous_think');
+      assert.ok(think.includes(GARDEN.eleni), think);
+    } finally {
+      mind.close();
+    }
+  });
+});
+
+// A heartbeat has no `<chat>`: the numbers it sees are those its reads print.
+
+/** The persona's intention that answers the line of `marker` by the number the read printed for it. */
+const replyToRead =
+  (marker: string) =>
+  (request: string): unknown =>
+    toolAnswer(THINK, [
+      call('intention.set', {
+        due: '1h',
+        text: `reply to ${numberOf(afterTask(request), marker) ?? '#0'} about the garden`,
+      }),
+    ]);
+
+describe('a heartbeat that reads a place', () => {
+  before(() => useIface('fake'));
+  after(() => useIface('discord'));
+
+  test("an intention that names a line by the number a read printed stores that line's identity", async () => {
+    // Bug: a read's numbers stayed out of the turn's registry, so the stored purpose lost the number and the intention's
+    // turn had to guess the line.
+    const run = await serviceTurn({
+      wake: serviceWake('heartbeat'),
+      chat: null,
+      answers: [READ_GARDEN, replyToRead(GARDEN.eleni), '<skip/>'],
+    });
+    assert.deepEqual(run.actions, ['conversation.read:executed:ok', 'intention.set:executed:ok']);
+    const [intention] = run.intentions.list({ all: true });
+    assert.equal(intention?.purpose, 'reply to src:fake:g0:1 about the garden');
+    // The stored identity reads back as the request reads a line: no request of the turn shows it raw.
+    const [, , afterSet = ''] = run.requests;
+    assert.doesNotMatch(afterSet, /src:fake:/);
+  });
+
+  test('the identity of an edited line a read printed carries the revision the read showed', async () => {
+    // Bug: the read's line goes into the registry at revision 1, so the stored purpose names the line before its edit and
+    // a later request reads it back as edited since.
+    const mind = serviceWorld();
+    const edited = 'ΔΙΟΡΘΩΜΕΝΗ-ΓΡΑΜΜΗ';
+    addLine(mind.db, {
+      id: 'g2',
+      iface: 'fake',
+      place: 'fake:channel:c2',
+      author: 'fake:111',
+      text: edited,
+      at: new Date(TURN_NOW - 45 * MIN).toISOString(),
+      revision: 2,
+    });
+    try {
+      const run = await serviceTurn({
+        world: mind,
+        wake: serviceWake('heartbeat'),
+        chat: null,
+        answers: [READ_GARDEN, replyToRead(edited), '<skip/>'],
+      });
+      const [intention] = run.intentions.list({ all: true });
+      assert.equal(intention?.purpose, 'reply to src:fake:g2:2 about the garden');
+    } finally {
+      mind.close();
+    }
   });
 });

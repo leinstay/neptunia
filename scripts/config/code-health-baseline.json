@@ -190,7 +190,7 @@
     },
     "src/behavior/wake.ts": {
       "feedbackFactText": {
-        "complexity": 31
+        "complexity": 28
       }
     },
     "src/errands/client.ts": {

@@ -7,7 +7,7 @@
 // (src/turn/phases/request/build.ts) ask for both through the turn runner's `day` reader.
 //
 // The calls are the journal's `post`, `skill`, `gif` and `react` operations that succeeded and the executed actions of
-// the persona's inner turns. The place of a call is the chat its `started` line's `target.channel` names when that chat
+// the persona's inner turns, a held send's once its delivery is `sent` (src/memory/db/past-acts.ts#callsOfRows). The place of a call is the chat its `started` line's `target.channel` names when that chat
 // is a stored place the context may read, else the place of the turn that made the call.
 //
 // The events are five kinds. A conversation is a stretch of the persona's posted lines (src/memory/db/stretches.ts) with the people they answered: the author of the message that started the turn of a line (the turn's
@@ -452,7 +452,7 @@ function recordsOf(db: Db, ctx: Context, earlier: ReadonlyArray<Heartbeat>): voi
     const rows = journalRows(db, where, event.at, event.at + TURN_REACH_MS).filter(
       (row) => row.turn_id === event.runId
     );
-    Object.assign(event, heartbeatRecords(db, ctx, ifaces, event.runId, { rows, own: callsOfRows(rows) }));
+    Object.assign(event, heartbeatRecords(db, ctx, ifaces, event.runId, { rows, own: callsOfRows(db, rows) }));
   }
 }
 
@@ -470,7 +470,7 @@ function dayRecordsOf(db: Db, ctx: Context, window: DayWindow): DayRecords & { d
   const ifaces = interfacesOf(db);
   // A heartbeat's rows sit in the persona's own place, which a group context may not read; its places are filtered one
   // by one.
-  const own = callsOfRows(all);
+  const own = callsOfRows(db, all);
   const rows = all.filter((row) => row.seen === 1);
   const done = own.filter((one) => one.seen);
   const calls = done

@@ -498,6 +498,7 @@ export const labels = {
         'unknown-gif': 'no gif by that handle',
         'channel-not-visible': 'channel not searchable',
         'gif-failed': 'gif failed after the text',
+        'reply-gone': 'the replied message is gone',
         'empty-query': 'empty query',
         provider: 'engines failed, status {status}',
         cap: 'search limit used up',
@@ -632,6 +633,8 @@ export const labels = {
     feedbackItem: '* {fact}',
     feedback: {
       callFailed: 'call {skill} {status} {code} {text}',
+      callFailedSend: 'send {skill} in {place} {status}: {why}; said "{said}"{reply}',
+      callFailedReply: ' replying to {target}',
       doneWithoutDelivery: 'done without delivery {id} {purpose}',
       loopCut: 'loop cut {cut} after {steps} steps, {dropped} dropped',
       wakeDropped: 'wake {kind} {id} {purpose} {code} {why}',

@@ -1,11 +1,13 @@
 // The notice a heartbeat's `intention.set` reads before the intention is saved (docs/inner-life.md "Heartbeat"): the
 // purpose is compared with what the persona already did, their own posted lines by their stored vectors and their
 // intentions of the newest `OWN_INTENTIONS` by vectors made in the same embedding request as the purpose's, and the
-// acts that lie near it come back as evidence (src/memory/db/past-acts.ts). `checkPurpose` finds them, `noticeText`
+// acts that lie near it come back as evidence (src/memory/db/past-acts.ts). A posted line that holds a link of the
+// purpose's lies near at any cosine. `checkPurpose` finds them, `noticeText`
 // words them from `labels.heartbeat.notice`. The skill calls of a turn (src/turn/skill-calls.ts) run both and keep the state of a turn's
 // notices on its draft. Every vector a turn embedded is kept in its memo, so a changed purpose embeds itself alone.
 
 import { fill, formatDay } from '../format.ts';
+import { linksOf } from '../memory/clamp.ts';
 import type { FirstLines, Follow, OwnIntention, PastAct, PastRun } from '../memory/db/past-acts.ts';
 import { objOf } from '../tools/types.ts';
 import type { Obj } from '../tools/types.ts';
@@ -37,6 +39,7 @@ export type NoticeReads = {
     intentionScores: ReadonlyMap<string, number>;
     nearIntention: number;
     nearLine: number;
+    links: ReadonlyArray<string>;
     limit: number;
     now: number;
   }) => Array<PastAct>;
@@ -106,8 +109,8 @@ async function embedInTime(embed: EmbedTexts, texts: Array<string>) {
 
 /**
  * The items of a notice, leaving out those a notice of this turn showed: first the times the persona wrote first in the
- * direct chat `placeId` names within `firstLineDays`, which needs no embedding, then the acts near `purpose`, nearest first, at
- * most NOTICE_ITEMS in all. The purpose and every intention of the window the memo lacks go in one embedding request.
+ * direct chat `placeId` names within `firstLineDays`, which needs no embedding, then the posted lines that hold a link
+ * of `purpose`, then the acts near it, nearest first, at most NOTICE_ITEMS in all. The purpose and every intention of the window the memo lacks go in one embedding request.
  */
 export async function checkPurpose({
   purpose,
@@ -170,6 +173,7 @@ export async function checkPurpose({
       intentionScores,
       nearIntention: NEAR_INTENTION,
       nearLine: NEAR_LINE,
+      links: linksOf(purpose),
       limit: NOTICE_ITEMS + state.shown.size,
       now,
     });
@@ -188,8 +192,15 @@ export function noteShown(state: NoticeState, acts: ReadonlyArray<NoticeAct>): v
 /** A label of `labels.heartbeat.notice`, '' when it is missing. */
 const word = (words: Obj, key: string): string => (typeof words[key] === 'string' ? words[key] : '');
 
-/** How the notice names places and people: a place as the request names it, a person by a handle it holds or not at all. */
-type Names = { placeName: (id: string) => string; personName: (id: string) => string | null };
+/**
+ * How the notice names places, people and lines: a place as the request names it, a person by a handle it holds or not
+ * at all, a line's identity in a stored purpose or line as the request reads it back (src/turn/request/refs.ts).
+ */
+type Names = {
+  placeName: (id: string) => string;
+  personName: (id: string) => string | null;
+  resolveRef: (text: string) => string;
+};
 
 /**
  * What followed lines of the persona. A group chat says first who answered (`answers` with the people the request
@@ -242,7 +253,7 @@ function actLine(act: NoticeAct, words: Obj, { timezone, names }: { timezone: st
     const said =
       act.text === null
         ? fill(word(words, 'linePrivate'), { date, place })
-        : fill(word(words, 'line'), { date, place, text: act.text });
+        : fill(word(words, 'line'), { date, place, text: names.resolveRef(act.text) });
     return `${said}; ${followText(act.after, words, names)}`;
   }
   const states = objOf(words.states);
@@ -271,7 +282,7 @@ function actLine(act: NoticeAct, words: Obj, { timezone, names }: { timezone: st
     const also = acted === '' ? '' : fill(word(words, 'actedTail'), { acted });
     return `${sent}${also}; ${followText(run.after, words, names)}`;
   });
-  const intention = fill(word(words, 'intention'), { date, state, purpose: act.purpose });
+  const intention = fill(word(words, 'intention'), { date, state, purpose: names.resolveRef(act.purpose) });
   // A closed intention no run names is older than the record of runs, or ended without one: the record says no more.
   const none = word(words, OPEN_STATES.includes(act.status) ? 'notRun' : 'noRunRecorded');
   // A done intention whose turns show no act was carried out in a way the record does not tie to it, such as a line
@@ -310,19 +321,18 @@ export function noticeText(
     timezone,
     placeName,
     personName,
+    resolveRef,
   }: {
     id: string;
     labels: unknown;
     timezone: string;
-    placeName: (id: string) => string;
-    personName: (id: string) => string | null;
-  }
+  } & Names
 ): string {
   const words = objOf(objOf(labels).heartbeat).notice;
   const table = objOf(words);
   return [
     fill(word(table, 'lead'), { id }),
-    ...acts.map((act) => `- ${actLine(act, table, { timezone, names: { placeName, personName } })}`),
+    ...acts.map((act) => `- ${actLine(act, table, { timezone, names: { placeName, personName, resolveRef } })}`),
     fill(word(table, 'ways'), { id }),
   ].join('\n');
 }

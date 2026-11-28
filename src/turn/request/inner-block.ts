@@ -33,7 +33,11 @@ const resolvedThink = (previous: PreviousThink, resolveRef: (text: string) => st
 export function innerBlockOf(parts: InnerParts, labels: Labels, resolveRef: (text: string) => string): string {
   const think = parts.previousThink ? previousThinkBody(resolvedThink(parts.previousThink, resolveRef), labels) : '';
   return [
-    block('my_day', parts.myDay.filter((line) => typeof line === 'string' && line !== '').join('\n')),
+    // A day's line names an intention by its purpose, which holds the identity of a line it meant.
+    block(
+      'my_day',
+      textOf(parts.myDay.filter((line) => typeof line === 'string' && line !== '').join('\n'), resolveRef)
+    ),
     block('calls', parts.calls.filter((line) => typeof line === 'string' && line !== '').join('\n')),
     block('intentions', textOf(parts.intentions, resolveRef)),
     block('errands', textOf(parts.errands, resolveRef)),

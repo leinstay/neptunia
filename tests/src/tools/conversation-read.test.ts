@@ -288,6 +288,8 @@ test('recordMessages: the newest revision stands with the edited stamp, a delete
   assert.equal(a.authorName, 'Éloïse');
   assert.equal(b.content, 'after the edit');
   assert.equal(b.editedAt, NOW - 3 * HOUR);
+  // The revision the read shows, so a number of the line names it as edited (src/turn/handles.ts).
+  assert.deepEqual([a.revision, b.revision], [1, 2]);
   assert.equal(c.deleted, true);
   assert.equal(c.content, '');
   assert.equal(loose(d.attachments).length, 1);
