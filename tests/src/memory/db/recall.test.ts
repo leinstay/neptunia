@@ -84,6 +84,7 @@ import { labels } from '../../../fixtures/labels.ts';
 import { noMediaNames } from '../../../fixtures/media-namer.ts';
 import { observe } from '../../../../src/memory/db/observe.ts';
 import type { Envelope } from '../../../../src/memory/db/observe.ts';
+import { observeMessage } from '../../../../src/memory/db/message-families.ts';
 import { observationOf } from '../../../../src/memory/db/observe-event.ts';
 import { lineEvent } from '../../../fixtures/core-over-fake.ts';
 import { fillEnvAudiences } from '../../../fixtures/memory-db/audiences.ts';
@@ -454,6 +455,35 @@ test('an item linked from three messages is one hit with three uses, and its lat
     const [firstHit] = hits;
     assert.equal(firstHit.uses, 3);
     assert.deepEqual([firstHit.latest.messageId, firstHit.latest.ts], ['m3', AT + 120_000]);
+  }));
+
+test('an item of a line written through message families leads to the line by its platform id', () =>
+  withEnv((env) => {
+    // Bug: the item named its line by the key the core gives a message family, while the line it leads to goes by
+    // the platform's id, so the search kept no line for the item.
+    const envelope = observationOf({
+      iface: 'discord',
+      at: AT,
+      chat: { id: 'c1', kind: 'channel', chatType: 'channel', rootId: 'g1', name: 'general' },
+      message: {
+        id: 'platform-701',
+        at: AT,
+        content: '',
+        author: { id: ALICE, name: 'Alice' },
+        attachments: [{ id: 'pic-701', kind: 'image', name: 'p.png', url: 'https://x.invalid/p.png' }],
+      },
+    });
+    if (!envelope) throw new Error('valid line fixture was refused');
+    const written = observeMessage(
+      env.handle,
+      { ...envelope, messageChat: { id: 'c1', chatType: 'channel' } },
+      { now: () => AT, newKey: () => '3f9a1c2e-5b7d-4e60-8a1f-0c2d3e4f5a6b' }
+    );
+    assert.equal(written.ok, true, JSON.stringify(written));
+    tell(env, IMAGE, { id: 'pic-701', told: 'a lighthouse' });
+    env.stem();
+    const [hit] = mediaFor(env, 'lighthouse');
+    assert.equal(hit?.latest.messageId, 'platform-701');
   }));
 
 test('a reader sees the uses it may see: a DM use is no count and no date for a group', () =>
@@ -1613,6 +1643,43 @@ test('a native exclusion of an edited line removes its newest revision', () => {
     assert.deepEqual(
       found.hits.map((hit) => hit.id),
       [nearby.sourceId]
+    );
+  } finally {
+    env.done();
+  }
+});
+
+test('a line written through message families is found by its platform id, and a reply to it names that id', () => {
+  // Bug: a found line carried the key the core gives a message family, so the persona's reply to it went to the
+  // platform with that key and the platform refused it.
+  const env = exclusionsFixture();
+  try {
+    const keys = ['5b1e0c3a-7d42-4c9e-9f10-2a6b8d4e7c01', '9e3f2d1c-0b4a-4e8f-8a7d-6c5b4a3f2e10'];
+    const posted = (id: string, text: string, replyToId: string | null): void => {
+      const event = lineEvent({ id, chatId: 'room-7', authorId: 'owner-42', text, at: EXCLUSIONS_NOW - DAY });
+      event.iface = 'fake';
+      event.chat = { id: 'room-7', kind: 'channel', rootId: 'g1', name: 'room-7' };
+      event.message.replyToId = replyToId;
+      const envelope = observationOf(event);
+      if (!envelope) throw new Error('valid line fixture was refused');
+      const result = observeMessage(
+        env.handle,
+        { ...envelope, messageChat: { id: 'room-7', chatType: 'channel' } },
+        { now: () => EXCLUSIONS_NOW, newKey: () => keys.shift() ?? 'no-key-left' }
+      );
+      assert.equal(result.ok, true, JSON.stringify(result));
+    };
+    posted('platform-501', 'το κουνέλι πρώτο', null);
+    posted('platform-502', 'το κουνέλι δεύτερο', 'platform-501');
+    env.stem();
+    const found = exclusionsRun(env, ['κουνέλι'], {}, groupContext('fake'));
+    assert.deepEqual(found.hits.map((hit) => hit.messageId).sort(), ['platform-501', 'platform-502']);
+    assert.deepEqual(
+      found.windows.flatMap((window) => window.messages.map((message) => [message.id, message.replyToId])),
+      [
+        ['platform-501', null],
+        ['platform-502', 'platform-501'],
+      ]
     );
   } finally {
     env.done();
