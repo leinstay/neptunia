@@ -269,6 +269,65 @@ test('an intention set in a chat turn near the same post is saved with no notice
   }
 });
 
+const VIDEO = 'https://video.example/watch?v=Αβγ12';
+const LINK_POST = `ΔΕΙΤΕ ΑΥΤΟ ${VIDEO}`;
+
+/** A heartbeat that proposes `purpose` over the concert world and a post of the persona's of `post` ten days ago. */
+async function linkHeartbeat(purpose: string, post = LINK_POST) {
+  const world = concertWorld();
+  const at = new Date(TURN_NOW - 10 * DAY).toISOString();
+  addLine(world.db, { id: 'link1', iface: 'fake', place: 'fake:channel:c2', author: 'self', text: post, at });
+  const { bytes, scale, norm } = quantize(vectorOf(post));
+  world.db
+    .prepare(
+      `INSERT INTO vectors (source_rowid, item_id, chunk_key, model, dims, scale, norm, bytes, occurred_at, kind, place_id)
+       VALUES ((SELECT rowid FROM sources WHERE id = 'link1'), 'link1', 'record:link1:1', ?, 4, ?, ?, ?, ?, 'record',
+         'fake:server:g1')`
+    )
+    .run(MODEL ?? '', scale, norm, new Uint8Array(bytes.buffer), at);
+  try {
+    return await serviceTurn({
+      wake: serviceWake('heartbeat'),
+      answers: [toolAnswer(THINK, [call('intention.set', { due: '1h', text: purpose })]), '<skip/>'],
+      chat: null,
+      world,
+      embedNotice: embedder(),
+    });
+  } finally {
+    world.close();
+  }
+}
+
+test("a purpose that holds the link of a post of the persona's far by meaning is noticed and shows the post", async () => {
+  // Bug: a repost of the same link is found by meaning alone, and a short line that is mostly a link misses the limit.
+  const run = await linkHeartbeat(`${GARDENING} ${VIDEO}`);
+  assert.deepEqual(run.actions, ['intention.set:refused:intention-notice']);
+  const [, second] = run.requests;
+  assert.ok(second?.includes(LINK_POST), 'the second request shows the post');
+});
+
+test('a link a full stop or a closing bracket ends in the purpose still matches the post', async () => {
+  // Bug: the punctuation that closes the purpose's sentence is read as part of the link, so the post never matches.
+  for (const purpose of [`${GARDENING} ${VIDEO}.`, `${GARDENING} (${VIDEO})`]) {
+    const run = await linkHeartbeat(purpose);
+    assert.deepEqual(run.actions, ['intention.set:refused:intention-notice'], purpose);
+  }
+});
+
+test('a purpose that holds another link of the same site is saved with no notice', async () => {
+  // Bug: links are matched by their site or as a part of a text, so another video of the site reads as a repost.
+  const run = await linkHeartbeat(`${GARDENING} https://video.example/watch?v=Δεζ34`);
+  assert.deepEqual(run.actions, ['intention.set:executed:ok']);
+});
+
+test('a post near the purpose by meaning that holds its link as well is shown once', async () => {
+  // Bug: the post found by its link and by its vector takes two items of the notice, saying the same thing twice.
+  const post = `${OLD_POST} ${VIDEO}`;
+  const run = await linkHeartbeat(`${CONCERT} ${VIDEO}`, post);
+  const second = run.requests[1] ?? '';
+  assert.equal(second.split(post).length - 1, 1, second);
+});
+
 /** The notice of one intention of `status` that no run carried, under labels that mark which wording was chosen. */
 function noRunNotice(status: string): string {
   const act: PastAct = { kind: 'intention', id: 'i1', score: 0.9, at: TURN_NOW, status, purpose: 'Π', runs: [] };
@@ -290,15 +349,21 @@ test('a closed intention no run names says the record holds no turn, and an open
   assert.ok(noRunNotice('pending').includes('NOT-YET'));
 });
 
-/** The notice of one done intention carried by `runs`, under labels that mark each clause and its count. */
-function runsNotice(runs: Array<PastRun>): string {
-  const act: PastAct = { kind: 'intention', id: 'i1', score: 0.9, at: TURN_NOW, status: 'done', purpose: 'Π', runs };
+/** The notice of one intention of `status` carried by `runs`, under labels that mark each clause and its count. */
+function runsNotice(runs: Array<PastRun>, status = 'done'): string {
+  const act: PastAct = { kind: 'intention', id: 'i1', score: 0.9, at: TURN_NOW, status, purpose: 'Π', runs };
   const notice = {
     intention: '{state}',
     run: 'SENT {sent} {date}',
     runs: 'SENT {sent} {date} x{count}',
     runSilent: 'SILENT {date}',
     runsSilent: 'SILENT {date} x{count}',
+    runActed: 'ACTED {date} {acted}',
+    runsActed: 'ACTED {date} x{count} {acted}',
+    actedTail: ' AND {acted}',
+    acts: { 'message.react.add': 'REACTED' },
+    actsMany: { 'message.react.add': 'REACTED {count}' },
+    doneUnknown: 'UNKNOWN',
     noAnswer: 'NA',
     dayQuiet: 'DQ',
     answers: 'A',
@@ -317,15 +382,40 @@ function runsNotice(runs: Array<PastRun>): string {
 
 test('two silent runs of one day are one clause that names two turns', () => {
   // Bug: the line repeats "the turn that carried it out on that day sent nothing" once per run.
-  const silent: PastRun = { at: TURN_NOW, status: 'succeeded', sent: 0, placeIds: [], after: null };
-  const notice = runsNotice([silent, { ...silent, at: TURN_NOW + 60_000 }]);
+  // The intention is open: a done one whose runs show no act reads as unknown, and its runs say nothing of sending.
+  const silent: PastRun = { at: TURN_NOW, status: 'succeeded', sent: 0, placeIds: [], after: null, acted: {} };
+  const notice = runsNotice([silent, { ...silent, at: TURN_NOW + 60_000 }], 'pending');
   assert.equal(notice.split('SILENT').length - 1, 1, notice);
   assert.ok(notice.includes('x2'), notice);
 });
 
+test('a done intention whose runs show no act reads as unknown, and never as a turn that sent nothing', () => {
+  // Bug: a line whose delivery the record cannot tie to the intention reads as a failed attempt, and the persona does
+  // it again.
+  const silent: PastRun = { at: TURN_NOW, status: 'succeeded', sent: 0, placeIds: [], after: null, acted: {} };
+  const notice = runsNotice([silent]);
+  assert.ok(notice.includes('UNKNOWN'), notice);
+  assert.ok(!notice.includes('SILENT'), notice);
+});
+
+test('a run that only reacted says it sent no line and reacted, and never that it sent nothing', () => {
+  // Bug: a reaction is no line, so the intention carried out by one reads as one whose turn did nothing.
+  const reacted: PastRun = {
+    at: TURN_NOW,
+    status: 'succeeded',
+    sent: 0,
+    placeIds: [],
+    after: null,
+    acted: { 'message.react.add': 1 },
+  };
+  const notice = runsNotice([reacted]);
+  assert.ok(notice.includes('ACTED') && notice.includes('REACTED'), notice);
+  assert.ok(!notice.includes('SILENT') && !notice.includes('UNKNOWN'), notice);
+});
+
 test('a silent run and a run that sent a line stay two clauses in their order', () => {
   // Bug: runs that differ are folded into one clause and one of them is lost.
-  const silent: PastRun = { at: TURN_NOW, status: 'succeeded', sent: 0, placeIds: [], after: null };
+  const silent: PastRun = { at: TURN_NOW, status: 'succeeded', sent: 0, placeIds: [], after: null, acted: {} };
   const after = { answers: 0, answeredBy: [], lines: 0, direct: false, people: 0 };
   const notice = runsNotice([silent, { ...silent, at: TURN_NOW + 60_000, sent: 1, placeIds: ['c1'], after }]);
   assert.ok(notice.indexOf('SILENT') >= 0 && notice.indexOf('SILENT') < notice.indexOf('SENT 1'), notice);

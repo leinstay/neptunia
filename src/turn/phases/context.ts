@@ -159,6 +159,7 @@ export type PhaseContext = {
     | 'markErrandShown'
     | 'intentionsInputFor'
     | 'intentionRefsFor'
+    | 'storedPlaceOf'
   > &
   Pick<
     JournalNotes,

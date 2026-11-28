@@ -1,11 +1,13 @@
 // The notice a heartbeat's `intention.set` reads before the intention is saved (docs/inner-life.md "Heartbeat"): the
 // purpose is compared with what the persona already did, their own posted lines by their stored vectors and their
 // intentions of the newest `OWN_INTENTIONS` by vectors made in the same embedding request as the purpose's, and the
-// acts that lie near it come back as evidence (src/memory/db/past-acts.ts). `checkPurpose` finds them, `noticeText`
+// acts that lie near it come back as evidence (src/memory/db/past-acts.ts). A posted line that holds a link of the
+// purpose's lies near at any cosine. `checkPurpose` finds them, `noticeText`
 // words them from `labels.heartbeat.notice`. The skill calls of a turn (src/turn/skill-calls.ts) run both and keep the state of a turn's
 // notices on its draft. Every vector a turn embedded is kept in its memo, so a changed purpose embeds itself alone.
 
 import { fill, formatDay } from '../format.ts';
+import { linksOf } from '../memory/clamp.ts';
 import type { FirstLines, Follow, OwnIntention, PastAct, PastRun } from '../memory/db/past-acts.ts';
 import { objOf } from '../tools/types.ts';
 import type { Obj } from '../tools/types.ts';
@@ -37,6 +39,7 @@ export type NoticeReads = {
     intentionScores: ReadonlyMap<string, number>;
     nearIntention: number;
     nearLine: number;
+    links: ReadonlyArray<string>;
     limit: number;
     now: number;
   }) => Array<PastAct>;
@@ -106,8 +109,8 @@ async function embedInTime(embed: EmbedTexts, texts: Array<string>) {
 
 /**
  * The items of a notice, leaving out those a notice of this turn showed: first the times the persona wrote first in the
- * direct chat `placeId` names within `firstLineDays`, which needs no embedding, then the acts near `purpose`, nearest first, at
- * most NOTICE_ITEMS in all. The purpose and every intention of the window the memo lacks go in one embedding request.
+ * direct chat `placeId` names within `firstLineDays`, which needs no embedding, then the posted lines that hold a link
+ * of `purpose`, then the acts near it, nearest first, at most NOTICE_ITEMS in all. The purpose and every intention of the window the memo lacks go in one embedding request.
  */
 export async function checkPurpose({
   purpose,
@@ -170,6 +173,7 @@ export async function checkPurpose({
       intentionScores,
       nearIntention: NEAR_INTENTION,
       nearLine: NEAR_LINE,
+      links: linksOf(purpose),
       limit: NOTICE_ITEMS + state.shown.size,
       now,
     });
@@ -257,7 +261,7 @@ function actLine(act: NoticeAct, words: Obj, { timezone, names }: { timezone: st
   // Runs that read alike are one clause with how many turns they were, in the order of the first of them.
   const alike = new Map<string, { run: PastRun; count: number }>();
   for (const run of act.runs) {
-    const key = JSON.stringify([formatDay(run.at, timezone), run.sent, run.placeIds, run.after]);
+    const key = JSON.stringify([formatDay(run.at, timezone), run.sent, run.placeIds, run.after, run.acted]);
     const seen = alike.get(key);
     if (seen) seen.count += 1;
     else alike.set(key, { run, count: 1 });
@@ -265,26 +269,49 @@ function actLine(act: NoticeAct, words: Obj, { timezone, names }: { timezone: st
   const runs = [...alike.values()].map(({ run, count }) => {
     const many = count > 1;
     const day = formatDay(run.at, timezone);
-    if (run.after === null) return fill(word(words, many ? 'runsSilent' : 'runSilent'), { date: day, count });
+    const acted = actedText(run.acted, words);
+    if (run.after === null && acted === '')
+      return fill(word(words, many ? 'runsSilent' : 'runSilent'), { date: day, count });
+    if (run.after === null) return fill(word(words, many ? 'runsActed' : 'runActed'), { date: day, count, acted });
     const sent = fill(word(words, many ? 'runs' : 'run'), {
       date: day,
       count,
       sent: run.sent,
       places: run.placeIds.map(placeName).join(', '),
     });
-    return `${sent}; ${followText(run.after, words, names)}`;
+    const also = acted === '' ? '' : fill(word(words, 'actedTail'), { acted });
+    return `${sent}${also}; ${followText(run.after, words, names)}`;
   });
   const intention = fill(word(words, 'intention'), { date, state, purpose: names.resolveRef(act.purpose) });
   // A closed intention no run names is older than the record of runs, or ended without one: the record says no more.
   const none = word(words, OPEN_STATES.includes(act.status) ? 'notRun' : 'noRunRecorded');
-  return [intention, ...(runs.length > 0 ? runs : [none])].join('; ');
+  // A done intention whose turns show no act was carried out in a way the record does not tie to it, such as a line
+  // whose turn holds no tie to the intention: its turns read as unknown, never as turns that sent nothing.
+  const unknown =
+    act.status === 'done' &&
+    act.runs.length > 0 &&
+    act.runs.every((run) => run.sent === 0 && Object.keys(run.acted).length === 0);
+  return [intention, ...(unknown ? [word(words, 'doneUnknown')] : runs.length > 0 ? runs : [none])].join('; ');
+}
+
+/** What a turn did that people see besides its lines, from `acts` and `actsMany` by skill; '' for nothing. */
+function actedText(acted: Readonly<Record<string, number>>, words: Obj): string {
+  const one = objOf(words.acts);
+  const many = objOf(words.actsMany);
+  return Object.entries(acted)
+    .map(([skill, count]) => {
+      const text = (count === 1 ? one : many)[skill];
+      return typeof text === 'string' ? fill(text, { count }) : skill;
+    })
+    .join(', ');
 }
 
 /**
  * The notice of `acts`: the lead with its id, one line per act and the ways on, from `labels.heartbeat.notice`
  * (`lead`, `line`, `linePrivate`, `answers`, `answersUnnamed`, `noAnswer`, `dayLines`, `dayQuiet`, `followedDirect`,
  * `noReplyDirect`, `firstLines`, `firstLinesSince`, `firstLinesNone`, `intention`, `states`, `run`, `runs`, `runSilent`,
- * `runsSilent`, `notRun`, `noRunRecorded`, `ways`).
+ * `runsSilent`, `runActed`, `runsActed`, `actedTail`, `acts`, `actsMany`, `notRun`, `noRunRecorded`, `doneUnknown`,
+ * `ways`).
  */
 export function noticeText(
   acts: ReadonlyArray<NoticeAct>,

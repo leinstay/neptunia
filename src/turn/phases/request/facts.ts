@@ -11,16 +11,26 @@ import { FACTS_SHOWN_MAX, factPayload } from '../../../behavior/inner.ts';
 import { isTaggedCall } from '../../../behavior/mention.ts';
 import { usesFollowUpTask } from '../../../behavior/prompt.ts';
 import { feedbackInTurnText } from '../../../behavior/wake.ts';
+import type { PlaceOf } from '../../../behavior/wake.ts';
 import { log } from '../../../log.ts';
 import type { ActiveSkill } from '../../../skills/index-block.ts';
 import type { Draft } from '../../draft.ts';
 import { FAILED_TURN_KEEP_MS, settleUnknownSends } from '../../journal.ts';
+import { placeToken } from '../../request/text.ts';
 import { askedFor } from '../../triggers.ts';
 import { taskInput } from '../../task-input.ts';
 import { paceSettings } from '../../settings.ts';
 import { settledBurst } from '../../../behavior/activity.ts';
 import type { PhaseContext, PhaseParams } from '../context.ts';
 import type { Prepared } from '../request.ts';
+
+/**
+ * The chat a fact names as the place token of its stored place (`storedPlaceOf`, under the fact's interface, else
+ * `home`), which the request names as it names every place (src/turn/request/text.ts#placeToken).
+ */
+export function factPlaceOf(storedPlaceOf: (chatId: string, iface: string) => string, home: string): PlaceOf {
+  return (chatId, iface) => (chatId ? placeToken(storedPlaceOf(chatId, iface ?? home)) : '');
+}
 
 /** What the facts step made for the request: the facts told, the tasks, and what it read for the prompt. */
 export type Told = {
@@ -109,6 +119,7 @@ export async function tellFacts(ctx: PhaseContext, params: PhaseParams, draft: D
       ? feedbackInTurnText(otherFacts.map(factPayload), prompts?.labels, {
           timezone: config.bot?.timezone ?? 'UTC',
           locale: prompts?.labels?.locale,
+          placeOf: factPlaceOf(ctx.storedPlaceOf, ctx.chatOf(channel).iface),
         })
       : '';
   const shownIds = [...failedFacts, ...(factsText ? otherFacts : [])].map((fact) => fact.id);

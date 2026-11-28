@@ -346,8 +346,24 @@
         "runs": "the {count} turns that carried it out on {date} each sent lines: {sent}, in {places}",
         "runSilent": "the turn that carried it out on {date} sent nothing",
         "runsSilent": "the {count} turns that carried it out on {date} sent nothing",
+        "runActed": "the turn that carried it out on {date} sent no line and {acted}",
+        "runsActed": "the {count} turns that carried it out on {date} each sent no line and {acted}",
+        "actedTail": ", and {acted}",
+        "acts": {
+          "message.edit": "edited a message",
+          "message.delete": "deleted a message",
+          "message.react.add": "reacted to a message",
+          "message.react.remove": "took back a reaction"
+        },
+        "actsMany": {
+          "message.edit": "edited {count} messages",
+          "message.delete": "deleted {count} messages",
+          "message.react.add": "reacted {count} times",
+          "message.react.remove": "took back {count} reactions"
+        },
         "notRun": "no turn has carried it out yet",
         "noRunRecorded": "the record holds no turn for it",
+        "doneUnknown": "the record holds nothing of what you sent for it",
         "ways": "Three ways on: save it unchanged with intention.set and confirm {id}, which needs no reason; change it and call intention.set with the changed intention; or leave it, with <skip/> or with no further call."
       }
     },
@@ -587,6 +603,8 @@
       "feedbackItem": "- {fact}",
       "feedback": {
         "callFailed": "Your {skill} call ended {status} ({code}). {text}",
+        "callFailedSend": "Your {skill} call in {place} ended {status}: {why}. It said: \"{said}\"{reply}",
+        "callFailedReply": ", in reply to {target}",
         "doneWithoutDelivery": "You marked intention {id} done ({purpose}), but no post, picture or errand went through that turn",
         "loopCut": "Your loop hit its {cut} bound after {steps} steps and dropped {dropped} calls",
         "wakeDropped": "Your {kind} wake for intention {id} ({purpose}) did not run: {code}, {why}",
@@ -770,6 +788,7 @@
           "skill-missing": "the files of that skill version are gone, so nothing ran",
           "no-result": "nothing came back",
           "send-failed": "the message did not go out",
+          "reply-gone": "the message you replied to is gone",
           "diary-mirror": "this place is your diary's mirror, and only your diary posts there",
           "refused": "the request was refused",
           "image-cap": "the picture limit is used up",

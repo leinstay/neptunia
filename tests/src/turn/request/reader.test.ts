@@ -1375,6 +1375,38 @@ describe('the tail lines of a reply turn', () => {
     }
   });
 
+  test('the chat of a send that did not go out reads in <feedback> as the handle <places> gives it', async () => {
+    // Bug: the feedback names the chat by its native id or by nothing, so the persona cannot tell where the send failed.
+    const world = worldWithEmojiGarden();
+    try {
+      const fact = {
+        kind: 'callFailed',
+        skill: 'message.create',
+        status: 'failed',
+        code: 'reply-gone',
+        chatId: 'c2',
+        iface: 'fake',
+        said: 'γεια',
+        replyTo: null,
+      };
+      const run = await serviceTurn({
+        world,
+        wake: serviceWake('feedback', {
+          items: [{ kind: 'feedback', reason: 'feedback', intentionIds: [], errandId: null, facts: [fact] }],
+        }),
+        answers: ['<skip/>'],
+        chat: { iface: 'fake', chatId: 'c1' },
+      });
+      const request = run.requests[0] ?? '';
+      const handle = gardenHandle(request);
+      assert.match(handle, /^#c[0-9a-z]+$/, 'the garden has an entry of <places> with a handle');
+      assert.ok(bodyOf(request, 'feedback').includes(` in ${handle} ended failed`), bodyOf(request, 'feedback'));
+      assert.doesNotMatch(request, PRIVATE_USE);
+    } finally {
+      world.close();
+    }
+  });
+
   test('a place named in <my_day> or <intentions> reads as its handle in a reply, a due intention and a heartbeat', async () => {
     // Bug: a kind of turn skips the resolution and names the place by its stored name or by nothing.
     const requests = {

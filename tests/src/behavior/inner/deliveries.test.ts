@@ -316,8 +316,8 @@ async function core(
   const calls: Array<InnerTurnParams> = [];
   const results: Array<unknown> = [];
 
-  /** A turn runner over the world, with a model that answers `answers`. */
-  const runnerOf = (answers: ReadonlyArray<unknown>, died: () => void) => {
+  /** A turn runner over the world, with a model that answers `answers`, reading the records of `memory`. */
+  const runnerOf = (answers: ReadonlyArray<unknown>, died: () => void, memory: Memory | null = null) => {
     const llm = scriptedModel(answers, port, died);
     const store = fakeStore();
     const admin = createAdmin({
@@ -339,6 +339,7 @@ async function core(
       now: () => clock.t,
       skills: skillRegistry(),
       journal: null,
+      ...(memory ? { journalDb: () => readHandleOf(memory).db } : {}),
       ...(record ? { record } : {}),
       runOp: admin.runSkillOp,
       runOwnOp: admin.runOwnSkillOp,
@@ -356,7 +357,7 @@ async function core(
       config: { context: { turnLeaseMs: LEASE_MS } },
       now: () => clock.t,
     });
-    const { llm, runner } = runnerOf(start.answers, died);
+    const { llm, runner } = runnerOf(start.answers, died, memory);
     // The sends the port had when a delivery was first recorded queued (null while none was).
     const committed: { sends: number | null } = { sends: null };
     let life: ReturnType<typeof createInnerLife> | null = null;
@@ -731,3 +732,64 @@ for (const publicationBoundary of [
     }
   });
 }
+
+/** The text of the user message of a request `scriptedModel` recorded, its parts joined. */
+function userTextOf(request: string | undefined): string {
+  const messages: unknown = Reflect.get(Object(JSON.parse(request ?? '{}')), 'messages');
+  const user: unknown = Array.isArray(messages)
+    ? messages.find((message: unknown) => Reflect.get(Object(message), 'role') === 'user')
+    : null;
+  const content: unknown = Reflect.get(Object(user), 'content');
+  if (typeof content === 'string') return content;
+  return Array.isArray(content)
+    ? content.map((part: unknown) => String(Reflect.get(Object(part), 'text'))).join('')
+    : '';
+}
+
+/** The body of the block `<tag>` of `text`, '' without one. */
+function blockIn(text: string, tag: string): string {
+  return new RegExp(`<${tag}>\\n([\\s\\S]*?)\\n</${tag}>`).exec(text)?.[1] ?? '';
+}
+
+/**
+ * A wake turn's reply to #1 that the interface refuses with `code`, then the feedback turn: the user text of the
+ * feedback turn's request and the facts its wake showed.
+ */
+async function failedReplyTold(code: string): Promise<{ text: string; facts: Array<unknown> }> {
+  const run = await core({ answers: ['<msg reply="#1">καλησπέρα σου, δες #1</msg>', '<skip/>'] });
+  try {
+    dueIntention(run, T - MINUTE);
+    run.port.failNext('send', notOk('failed', code));
+    await run.life.tick();
+    run.clock.t += MINUTE;
+    await run.life.tick();
+    assert.equal(run.calls.length, 2, 'the feedback turn ran');
+    const { requests } = run.llm;
+    return { text: userTextOf(requests.at(-1)), facts: factsOf(run.calls[1]) };
+  } finally {
+    await run.close();
+  }
+}
+
+test('a reply that did not go out is told with its place, its words, the line it answered and why', async () => {
+  // Bug: the fact named the skill and the code alone, so the persona wrote the same reply again in new words.
+  const { text, facts } = await failedReplyTold(CODE.REPLY_GONE);
+  const told = facts.find((fact) => Reflect.get(Object(fact), 'kind') === 'callFailed');
+  // The words and the reply keep the identity of the line, never the `#1` of the request that numbered it. This world
+  // stores no place, so the request names the chat as unnamed; the place's name is reader.ts's (reader.test.ts).
+  assert.deepEqual(
+    ['code', 'chatId', 'iface', 'said', 'replyTo'].map((key): unknown => Reflect.get(Object(told), key)),
+    [CODE.REPLY_GONE, 'c1', 'fake', 'καλησπέρα σου, δες src:fake:m1:1', 'src:fake:m1:1']
+  );
+  assert.match(
+    blockIn(text, 'feedback'),
+    /^\* send message\.create in .*failed: the replied message is gone; said "καλησπέρα σου, δες #1" replying to #1$/m
+  );
+});
+
+test('a reply that did not go out reads as failed among the lines of the chat, never as done', async () => {
+  // Bug: the held send's mark said done, so the feedback turn read the same send as done and as failed at once.
+  const chat = blockIn((await failedReplyTold(CODE.REPLY_GONE)).text, 'chat');
+  assert.match(chat, /\[called message\.create from #chan-c1: failed, the replied message is gone\]/);
+  assert.doesNotMatch(chat, /message\.create[^\]]*: done\]/);
+});

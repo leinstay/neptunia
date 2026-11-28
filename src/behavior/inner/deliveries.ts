@@ -201,23 +201,46 @@ function postOp(life: InnerContext, delivery: Delivery, partner: string | null):
 }
 
 /**
+ * The `callFailed` fact of a send that did not go out, kept in its chat: the skill, how it ended and why, the chat
+ * with its interface, and for a post the persona's words and the identity of the line it answered
+ * (src/turn/handles.ts#lineIdentity, at the revision 1, since the note keeps the message id alone), which the request
+ * renders as it renders every line it refers to (src/turn/request/refs.ts).
+ */
+function keepSendFailed(life: InnerContext, delivery: Delivery, ended: { status: string; code: string }): number {
+  const noted = notedOf(delivery);
+  const chat = chatOf(delivery);
+  const at = life.now();
+  addFact(life, stateOf(life), {
+    at,
+    kind: 'callFailed',
+    skill: noted.skill ?? 'message.create',
+    ...ended,
+    placeId: delivery.target,
+    // The chat again, for the words: the fact's place is its scope, which no payload carries (facts.ts#factPayload).
+    chatId: delivery.target,
+    iface: chat?.iface ?? null,
+    dmChat: noted.dmChat,
+    ...(noted.said
+      ? {
+          said: noted.said.text,
+          replyTo: noted.said.replyId && chat ? `src:${chat.iface}:${noted.said.replyId}:1` : null,
+        }
+      : {}),
+  });
+  save(life);
+  return at;
+}
+
+/**
  * A send that did not go out, told to the persona: a `callFailed` fact in its chat, and one `feedback` wake there
  * (`inner.wake:feedback:delivery:<key>`) so their next turn carries it with the facts it is shown.
  */
 async function tellFailed(life: InnerContext, delivery: Delivery, answer: Sent): Promise<void> {
   const noted = notedOf(delivery);
-  const state = stateOf(life);
-  const at = life.now();
-  addFact(life, state, {
-    at,
-    kind: 'callFailed',
-    skill: noted.skill ?? 'message.create',
+  const at = keepSendFailed(life, delivery, {
     status: answer.status === 'unknown' ? 'unknown' : 'failed',
     code: answer.error?.code ?? answer.status,
-    placeId: delivery.target,
-    dmChat: noted.dmChat,
   });
-  save(life);
   await enqueueWake(life, {
     id: `inner.wake:feedback:delivery:${delivery.key}`,
     kind: 'feedback',
@@ -300,18 +323,7 @@ export async function sendDeliveries(life: InnerContext, keys: ReadonlyArray<str
 
 /** An interrupted send told to the persona: a fact their next turn in that chat shows. It wakes and sends nothing. */
 function tellInterrupted(life: InnerContext, delivery: Delivery, status: 'failed' | 'unknown'): void {
-  const noted = notedOf(delivery);
-  const state = stateOf(life);
-  addFact(life, state, {
-    at: life.now(),
-    kind: 'callFailed',
-    skill: noted.skill ?? 'message.create',
-    status,
-    code: 'interrupted',
-    placeId: delivery.target,
-    dmChat: noted.dmChat,
-  });
-  save(life);
+  keepSendFailed(life, delivery, { status, code: 'interrupted' });
 }
 
 /** Retire queued deliveries and reconcile uncertain sends without issuing a send or a feedback wake. */

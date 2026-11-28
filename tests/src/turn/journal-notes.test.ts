@@ -56,6 +56,7 @@ function notesOf(open: boolean, thinks = createThinkStore(), record: unknown = n
     postedFromLinks: new Map(),
     thinks,
     readOffPeriods: () => Promise.resolve([]),
+    heldOutcome: () => null,
     liveChannelName: () => () => null,
     newId: () => 'line-1',
   });

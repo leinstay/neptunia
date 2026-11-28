@@ -490,6 +490,23 @@ test('callMarksOf: each skill call of the records with its channel, time, status
   assert.deepEqual(callMarksOf(wrongly(null)), { calls: [], postedFrom: [] });
 });
 
+test("callMarksOf: a call whose send a wake turn held keeps its delivery's key, so a restart reads the mark as the delivery ended", () => {
+  // Bug: the seeded mark of a held send drops the key, and after a restart a send that failed reads as done again.
+  const line = (phase: string, extra: Record<string, unknown> = {}) => ({
+    kind: 'action',
+    name: 'skill',
+    opId: 'op-h',
+    turnId: 't1',
+    phase,
+    scope: { channel: 'c1' },
+    input: { skill: 'message.create' },
+    occurredAt: '2026-10-14T10:00:00.000Z',
+    ...extra,
+  });
+  const [mark] = callMarksOf([line('started'), line('succeeded', { result: { held: 'k-1' } })]).calls;
+  assert.equal(Reflect.get(Object(mark), 'held'), 'k-1');
+});
+
 test('journal: callMarks rebuilds the skill calls of the days read from the operations a turn wrote', async () => {
   const clock = { ms: DAY_D };
   const { journal } = journalAt(clock);

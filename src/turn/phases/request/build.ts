@@ -33,6 +33,7 @@ import { whereaboutsOfFrame } from '../../request/spatial.ts';
 import type { PlaceLink } from '../../request/spatial.ts';
 import type { PhaseContext, PhaseParams } from '../context.ts';
 import type { Prepared } from '../request.ts';
+import { factPlaceOf } from './facts.ts';
 import { targetOfLine } from '../../handles.ts';
 import type { Handles } from '../../handles.ts';
 import { shuffled } from '../../../behavior/random.ts';
@@ -1130,7 +1131,10 @@ export async function buildTurnRequest(
           }),
     // `<feedback>`: what did not go through and the persona has not been told (src/behavior/wake.ts).
     wake: draft.inner
-      ? feedbackText(wakeWords, prompts?.labels, { locale: prompts?.labels?.locale }) || null
+      ? feedbackText(wakeWords, prompts?.labels, {
+          locale: prompts?.labels?.locale,
+          placeOf: factPlaceOf(ctx.storedPlaceOf, ctx.chatOf(channel).iface),
+        }) || null
       : factsText || null,
     // Why an inner turn is awake, for `<spatial_awareness>`.
     awake: draft.inner ? awakeTextOf(wakeWords, frame, ctx.frameReads, prompts?.labels) : null,
