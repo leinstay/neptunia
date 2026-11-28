@@ -1442,7 +1442,8 @@ describe('an intention whose purpose names a line of its chat', () => {
     ]);
     assert.notEqual(shown, '#0', 'the chat shows the line with a number');
     assert.ok(inner.includes(`reply to ${shown} about the room`), inner);
-    const sends = run.port.calls.filter((one) => one.op === 'send');
+    const { calls } = run.port;
+    const sends = calls.filter((one) => one.op === 'send');
     assert.equal(sends.length, 1);
     const [, content] = (sends[0]?.args ?? []) as [unknown, { replyTo?: { messageId?: string } } | undefined];
     assert.equal(content?.replyTo?.messageId, 'r1', 'the reply goes to the platform message of the line');
