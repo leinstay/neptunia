@@ -1772,6 +1772,23 @@ test("a read around a line gives someone else's edited line its new text when th
   }
 });
 
+// Bug: an identity holds the id the platform gave, while a line stored through message families keeps a key of the
+// core's own as its native id, so a line the persona named by a read's number read back as a message that is gone.
+test('a line stored through message families is found by the identity of its platform id', async () => {
+  const memory = await openTestMemory({ now: () => NOW });
+  try {
+    const { observed } = editsOver(memory);
+    const first: Message = { ...created('9203'), content: 'πρώτη μορφή' };
+    await observed.observeLine(eventOf('create-9203', first), false, { placeId: ROOT });
+    const db = memory.memoryDb.database();
+    if (!db) throw new Error('database unavailable');
+    const line = lineOfIdentity(db, internalContext(), 'src:synthetic:9203');
+    assert.deepEqual([line?.id, line?.text, line?.deleted], ['9203', 'πρώτη μορφή', false]);
+  } finally {
+    await memory.close();
+  }
+});
+
 const MIN = 60_000;
 const SAY = '<think>STEP 4. So: answer.</think><msg>εντάξει</msg>';
 const LESSONS_AGORA = 'fake:server:g1';
