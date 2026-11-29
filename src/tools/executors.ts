@@ -80,7 +80,7 @@ export type CallView = {
   memberHandles?: ReadonlyMap<string, string> | null;
   links?: ReadonlyMap<string, { chatId: string; messageId: string } | null> | null;
   messageAt?: (n: number) => ViewLine | null;
-  /** The stored line of a message id in a chat under the turn's context (frame-reads.ts#lineOfMessage), null when it reads none. */
+  /** The stored line of a message id in a chat under the turn's context (frame-reads.ts#lineOfIdentity), null when it reads none. */
   messageLine?: ((chatId: string, messageId: string) => Pick<ViewLine, 'authorId' | 'self'> | null) | null;
   members?: ReadonlyArray<{ id: unknown; names?: ReadonlyArray<unknown>; aliases?: ReadonlyArray<{ name?: unknown }> }>;
   selfId?: string | null;

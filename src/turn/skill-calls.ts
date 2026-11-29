@@ -79,7 +79,7 @@ export type SkillCallsContext = {
   stemmer?: () => { stem: (word: string) => string } | null;
   /** The name index of the memory under a turn's context: the live places a name names (names.ts#placesNamed). */
   placesNamedFor?: (draft: CallsDraft | null, channel: CallChannel) => CallView['placesNamed'];
-  /** The stored line of a message id under a turn's context, for the author check of an edit and a deletion (frame-reads.ts#lineOfMessage). */
+  /** The stored line of a message id under a turn's context, for the author check of an edit and a deletion (frame-reads.ts#lineOfIdentity). */
   messageLineFor?: (
     draft: CallsDraft | null,
     channel: CallChannel

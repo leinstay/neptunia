@@ -596,8 +596,8 @@ export function createTurnRunner({
     // The stored line of a message id the persona wrote out, read under the turn's memory context.
     messageLineFor: (draft, channel) => {
       const context = turnContextOf(draft, channel) as Context | null;
-      return frameReads?.messageLine && context
-        ? (iface: string, messageId: string) => frameReads.messageLine?.(context, iface, messageId) ?? null
+      return frameReads && context
+        ? (iface: string, messageId: string) => frameReads.line(context, `src:${iface}:${messageId}`)
         : null;
     },
     // The places the memory graph ranks for words of the persona's that name no place, read under the memory context.

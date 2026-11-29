@@ -474,12 +474,19 @@ export type IdentityLine = FrameLine & {
 
 /**
  * The line `src:<iface>:<message id>` names, at its newest revision the context reads; `deleted` when the message was
- * deleted. Null for an identity of another shape and for a line the context cannot read.
+ * deleted. The line is found by its family's native key, the key a line of a message family is stored under, else by
+ * the message id itself. Null for an identity of another shape and for a line the context cannot read.
  */
 export function lineOfIdentity(db: Db, ctx: Context, key: string): IdentityLine | null {
   const match = /^src:([^:]+):(.+)$/.exec(key);
   if (!match) return null;
-  const [, iface, native] = match;
+  const [, iface, messageId] = match;
+  const family = db
+    .prepare(
+      'SELECT native_key FROM message_families WHERE iface = ? AND message_id = ? ORDER BY generation DESC LIMIT 1'
+    )
+    .get(iface, messageId);
+  const native = text(family?.native_key) ?? messageId;
   const where = whereFor(ctx, 's');
   const rows = db
     .prepare(
@@ -505,19 +512,6 @@ export function lineOfIdentity(db: Db, ctx: Context, key: string): IdentityLine 
     revision: Number(line.revision ?? 1) || 1,
     deleted: rows.some((row) => row.kind === 'deleted'),
   };
-}
-
-/**
- * The stored line of an interface's message id as the context reads it (lineOfIdentity), found by its family's native
- * key, else by the id itself; null when the context reads none, and `deleted` for a deleted message.
- */
-export function lineOfMessage(db: Db, ctx: Context, iface: string, messageId: string): IdentityLine | null {
-  const family = db
-    .prepare(
-      'SELECT native_key FROM message_families WHERE iface = ? AND message_id = ? ORDER BY generation DESC LIMIT 1'
-    )
-    .get(iface, messageId);
-  return lineOfIdentity(db, ctx, `src:${iface}:${text(family?.native_key) ?? messageId}`);
 }
 
 /**
@@ -746,8 +740,6 @@ export type FrameReads = {
   /** The stored name of an account by its platform id, its interface first, then any (accountNameOf). */
   accountName?(iface: string, native: string): string | null;
   line(ctx: Context, key: string): IdentityLine | null;
-  /** The stored line of an interface's message id under the context, null when it reads none (lineOfMessage). */
-  messageLine?(ctx: Context, iface: string, messageId: string): IdentityLine | null;
   /** Whether the line of the message a source row holds is gone (sourceRetiredOf). */
   sourceRetired?(ctx: Context, sourceId: string): boolean;
   placeFields(ctx: Context, placeId: string): Record<string, string>;
@@ -852,7 +844,6 @@ export function frameReadsOver(dbOf: () => Db | null, configOf: () => unknown): 
     since: (ctx, placeId, from, count) => over([], (db) => linesSinceOf(db, ctx, placeId, from, count)),
     accountName: (iface, native) => over(null, (db) => accountNameOf(db, iface, native)),
     line: (ctx, key) => over(null, (db) => lineOfIdentity(db, ctx, key)),
-    messageLine: (ctx, iface, messageId) => over(null, (db) => lineOfMessage(db, ctx, iface, messageId)),
     sourceRetired: (ctx, sourceId) => over(true, (db) => sourceRetiredOf(db, ctx, sourceId)),
     placeFields: (ctx, placeId) => over({}, (db) => placeFieldsOf(db, ctx, placeId)),
     lessons: (ctx) => over([], (db) => lessonsOf(db, ctx)),
