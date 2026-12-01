@@ -20,7 +20,7 @@ import type { Untyped } from '../tools/types.ts';
 import { ImageGenError, UnsupportedImageModelError } from '../llm/images.ts';
 import { log } from '../log.ts';
 import { drawPicture } from '../media/draw.ts';
-import { freshAttachmentUrl as sharedFreshAttachmentUrl, gifPostForm, gifPostUrl } from '../media/gif-post.ts';
+import { freshAttachment, gifPostForm, gifPostUrl } from '../media/gif-post.ts';
 import type { GifForm } from '../media/gif-post.ts';
 import type { ChatInfo, ChatRef, MessageRef } from '../protocol/adapter.ts';
 import { CODE } from '../tools/codes.ts';
@@ -439,13 +439,14 @@ export function createDrawGif(ctx: DrawGifContext): DrawGif {
    * message itself or in a forwarded snapshot. Null when anything fails.
    */
   async function freshAttachmentUrl(channel: PostChannel, entry: GifEntry): Promise<string | null> {
-    return sharedFreshAttachmentUrl({
+    const fresh = await freshAttachment({
       reads: ifaceReads,
       channel: chatOf(channel),
       entry,
       onError: (err: unknown) =>
         log.warn('turn: gif refetch failed', { channel: channel.id, gif: entry.id, error: err }),
     });
+    return fresh?.url ?? null;
   }
 
   /** The bytes of a GIF's cached file, null when it cannot be read. */

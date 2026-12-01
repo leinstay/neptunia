@@ -2627,12 +2627,12 @@ test('describe: a spent request cap on a GIF watch stores nothing and sends no p
 
 const FRESH_GIF_URL = 'https://cdn.discordapp.com/attachments/1/2/anim.gif?ex=fresh';
 
-/** A freshAddress fake that records its items and answers `answer`. */
-function fakeFreshAddress(answer: string | null) {
+/** A freshAddress fake that records its items and answers the url `answer` with the preview address `previewUrl`. */
+function fakeFreshAddress(answer: string | null, previewUrl: string | null = null) {
   const calls: Array<Untyped> = [];
   const freshAddress = (item: Untyped) => {
     calls.push(item);
-    return Promise.resolve(answer);
+    return Promise.resolve(answer === null ? null : { url: answer, previewUrl });
   };
   return { calls, freshAddress };
 }
@@ -3449,7 +3449,7 @@ const FILE_WORDS = 'shopping list: flour, eggs, lemons';
 
 /** One describer for every kind, its fetchers answering a download of STORED_URL as a 404. */
 function lapsedRig(
-  freshAddress?: (item: Untyped) => Promise<string | null>,
+  freshAddress?: (item: Untyped) => Promise<{ url: string; previewUrl: string | null } | null>,
   hot: Untyped = videoHot({ prompts: { 'describe/audio': 'Retell what is heard in up to {{maxChars}} characters.' } })
 ) {
   const store = createStore(memoryAt(tmpDataDir()));
@@ -3634,7 +3634,7 @@ test('rewatchGif: the second look at an attached GIF whose stored address is gon
   assert.equal(fresh.calls.length, 1);
 });
 
-// A fresh answer holds the attachment's `url` alone, so a stored preview address on the old host is as stale as its url.
+// A stored preview address lapses with its url, so a fresh answer without a preview address leaves the url to download.
 const STALE_PREVIEW = 'https://media.discordapp.net/attachments/7/8/file.bin?ex=lapsed&width=640';
 
 test('describe: downloads a picture from its fresh address when its stored preview address has lapsed', async () => {
@@ -3642,6 +3642,15 @@ test('describe: downloads a picture from its fresh address when its stored previ
   const { describer, reads } = lapsedRig(fresh.freshAddress);
   await describer.describe('g1', lapsedAttachment('image', { previewUrl: STALE_PREVIEW }));
   assert.deepEqual(reads, [FRESH_URL]);
+});
+
+// Bug: the fresh preview address was dropped, so every picture was downloaded whole and one over the size cap was never seen.
+test('describe: downloads a picture from the fresh preview address its message gives', async () => {
+  const freshPreview = 'https://media.discordapp.net/attachments/7/8/file.bin?ex=renewed&width=1024';
+  const fresh = fakeFreshAddress(FRESH_URL, freshPreview);
+  const { describer, reads } = lapsedRig(fresh.freshAddress);
+  await describer.describe('g1', lapsedAttachment('image', { previewUrl: STALE_PREVIEW }));
+  assert.deepEqual(reads, [freshPreview]);
 });
 
 test('relookImage: looks again at a picture from its fresh address when its stored preview address has lapsed', async () => {

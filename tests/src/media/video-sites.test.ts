@@ -384,6 +384,11 @@ test('safeLocation: host and path only, never the query string', () => {
   assert.equal(safeLocation('nonsense'), '(unparsable url)');
 });
 
+test('safeLocation: a data URL gives its scheme and media type, never its payload', () => {
+  const payload = Buffer.from('fake-png-bytes').toString('base64');
+  assert.equal(safeLocation(`data:image/png;base64,${payload}`), 'data:image/png');
+});
+
 // --- YouTube duration without yt-dlp ---------------------------------------
 
 test('youtubeVideoId: every YouTube form canonicalised by the cache key gives the id', () => {

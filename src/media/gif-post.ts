@@ -1,17 +1,21 @@
 // The pieces of posting one of the persona's library GIFs that the media pick's post
-// (src/turn/draw-gif.ts#postGif) and `message.create`'s `gif` option (src/tools/operations/message.ts) share: a fresh URL of an
-// attached GIF, the URL a GIF posts as, and the form the interface takes it in. No wording here.
+// (src/turn/draw-gif.ts#postGif) and `message.create`'s `gif` option (src/tools/operations/message.ts) share: the fresh
+// addresses of an attachment, the URL a GIF posts as, and the form the interface takes it in. The describer reads an
+// attachment's fresh addresses through the same function (src/core.ts `freshAddress`). No wording here.
 
 import type { Reads } from '../interface/reads.ts';
 import { objOf } from '../tools/types.ts';
 
+/** The addresses a re-read attachment carries: its url and, for a picture the interface sized, its preview address. */
+export type FreshAttachment = { url: string; previewUrl: string | null };
+
 /**
- * A fresh URL of an attached GIF: its original message is read again (attachment URLs of a platform expire)
+ * The fresh addresses of an attachment: its original message is read again (attachment URLs of a platform expire)
  * through the interface's `fetchMessages` and the attachment found by id, in the message itself or in a forwarded
  * message. Null when the entry has no message or anything fails (`onError` told the error).
  * @param input `channel`: the reference of the chat the turn is in, where an entry of no other chat is read.
  */
-export async function freshAttachmentUrl({
+export async function freshAttachment({
   reads,
   channel,
   entry,
@@ -21,7 +25,7 @@ export async function freshAttachmentUrl({
   channel: { iface: string; chatId: string };
   entry: { messageId?: string; placeId?: string; itemId?: string };
   onError?: (err: unknown) => void;
-}): Promise<string | null> {
+}): Promise<FreshAttachment | null> {
   if (!entry.messageId) return null;
   try {
     const ref = entry.placeId && entry.placeId !== channel.chatId ? { ...channel, chatId: entry.placeId } : channel;
@@ -30,17 +34,18 @@ export async function freshAttachmentUrl({
     const fetched = found?.messages[0];
     if (!fetched || fetched.missing === true) throw new Error('message unavailable');
     const message = fetched.event?.message;
-    const urlIn: (attachments: unknown) => string | null = (attachments) => {
+    const addressesIn: (attachments: unknown) => FreshAttachment | null = (attachments) => {
       const list = (Array.isArray(attachments) ? (attachments as Array<unknown>) : []).map((item) => objOf(item));
-      const url = list.find((item) => item.id === entry.itemId)?.url;
-      return typeof url === 'string' ? url : null;
+      const item = list.find((candidate) => candidate.id === entry.itemId);
+      if (typeof item?.url !== 'string') return null;
+      return { url: item.url, previewUrl: typeof item.previewUrl === 'string' ? item.previewUrl : null };
     };
-    const own = urlIn(message?.attachments);
+    const own = addressesIn(message?.attachments);
     if (own) return own;
     const forwardedMessages: Array<{ attachments?: unknown }> = message?.forwarded ?? [];
     for (const forwarded of forwardedMessages) {
-      const url = urlIn(forwarded.attachments);
-      if (url) return url;
+      const addresses = addressesIn(forwarded.attachments);
+      if (addresses) return addresses;
     }
     return null;
   } catch (err) {

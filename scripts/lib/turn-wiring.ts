@@ -27,7 +27,7 @@ import { createAppendStore } from '../../src/memory/append-store.ts';
 import { createDescriber } from '../../src/memory/describe.ts';
 import type { AttachedItem } from '../../src/memory/describe.ts';
 import { chatOfPlace } from '../../src/memory/addresses.ts';
-import { freshAttachmentUrl } from '../../src/media/gif-post.ts';
+import { freshAttachment } from '../../src/media/gif-post.ts';
 import { createSummarizer } from '../../src/behavior/summarize.ts';
 import { opensPrivate } from '../../src/memory/open-private.ts';
 import { issueContext } from '../../src/memory/db/scope.ts';
@@ -499,10 +499,10 @@ export function buildTurnRunner(input: WiringInput): Wired {
     youtubeApiKey: serviceKey('youtube', { dataDir }),
     proxy: () => (proxySettings(hot.config).enabled ? serviceKey('proxy', { dataDir }) : null),
     summarize,
-    // An attachment's address lapses: its message is read again for a fresh one before each download, as the core
+    // An attachment's addresses lapse: its message is read again for fresh ones before each download, as the core
     // does (src/core.ts). `reads` is defined below and read at each call.
     freshAddress: (item: AttachedItem) =>
-      freshAttachmentUrl({
+      freshAttachment({
         reads,
         channel: { iface: identity.iface, chatId: chatOfPlace(namesStore, item.placeId) ?? item.placeId },
         entry: { messageId: item.messageId, itemId: item.itemId },

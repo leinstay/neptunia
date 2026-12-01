@@ -30,7 +30,7 @@ import { bindPublicationPort, publicationRefusal } from '../publication.ts';
 import { messageRefOf, portAnswer, postingChat, postingRef } from './shared.ts';
 import { heldPort } from '../send-hold.ts';
 import { defineOp, perEnv, invalid, denied } from './registry.ts';
-import { freshAttachmentUrl, gifPostUrl } from '../../media/gif-post.ts';
+import { freshAttachment, gifPostUrl } from '../../media/gif-post.ts';
 import { CODE } from '../codes.ts';
 import { idText, objOf, textOf } from '../types.ts';
 import type { Obj, OpContext, Untyped } from '../types.ts';
@@ -301,11 +301,13 @@ const handlers = perEnv((env) => {
   async function postGif(p: Adapter, to: ChatRef, entry: Untyped, lead: Content | null): Promise<Untyped> {
     const fresh =
       entry.kind === 'attachment'
-        ? await freshAttachmentUrl({
-            reads: needReads(reads),
-            channel: to,
-            entry,
-          })
+        ? ((
+            await freshAttachment({
+              reads: needReads(reads),
+              channel: to,
+              entry,
+            })
+          )?.url ?? null)
         : null;
     const content = lead
       ? { ...lead, text: gifPostUrl(entry as { url: string }, fresh) }

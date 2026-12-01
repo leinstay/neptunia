@@ -506,10 +506,14 @@ export function bareContentType(value: string | null | undefined): string {
     .toLowerCase();
 }
 
-/** `hostname/path`, never the query string -- safe to log. */
+/**
+ * `hostname/path`, never the query string -- safe to log. A `data:` URL holds the file itself in its path, so it gives
+ * its scheme and media type alone.
+ */
 export function safeLocation(url: string): string {
   try {
     const parsed = new URL(String(url));
+    if (parsed.protocol === 'data:') return `data:${bareContentType(parsed.pathname.split(',')[0])}`;
     return `${parsed.hostname}${parsed.pathname}`;
   } catch {
     return '(unparsable url)';
