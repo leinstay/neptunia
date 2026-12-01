@@ -5,6 +5,7 @@
 import { decideTurn } from '../behavior/mention.ts';
 import { MINUTE_MS } from '../time.ts';
 import { log } from '../log.ts';
+import type { AddressAttention } from './address-attention.ts';
 import type { CallOutcome } from './call-outcome.ts';
 import type { ChatRef } from './chats.ts';
 import type { HoldCall } from './merge.ts';
@@ -42,6 +43,7 @@ export type AnswerContext = {
   holdCall: HoldCall;
   queuedFor: PendingQueueOps['queuedFor'];
   afterCallTurn: CallOutcome['afterCallTurn'];
+  noteAttention: AddressAttention['noteAttention'];
 };
 
 export type Answer = {
@@ -63,12 +65,14 @@ export function createAnswer({
   holdCall,
   queuedFor,
   afterCallTurn,
+  noteAttention,
 }: AnswerContext): Answer {
   /**
    * The per-author rail at the moment a turn would start, the live path and the drain alike: past
    * `address.maxTurnsPerAuthor` started turns of this author in this place within `address.attentionMinutes` the turn
-   * is refused and logged by count; any other turn is counted. `config` is the caller's `hot.config`, read at the
-   * moment of use; `deferred` marks a ping answered from the pending queue.
+   * is refused and logged by count; any other turn is counted and opens attention in the place, so what the caller
+   * writes before the persona's answer is posted still reaches the address classifier. `config` is the caller's
+   * `hot.config`, read at the moment of use; `deferred` marks a ping answered from the pending queue.
    */
   function decideAndLog(
     channel: Conv,
@@ -87,8 +91,12 @@ export function createAnswer({
       limit,
       neverIgnore: neverIgnored.includes(trigger.authorId),
     });
-    if (decision.respond) tagHistory.hit(key, now(), windowMs);
-    else log.info('address: refused', { channel: channel.id, author: trigger.authorId, turns: turnsSoFar, limit });
+    if (decision.respond) {
+      tagHistory.hit(key, now(), windowMs);
+      noteAttention(channel.iface, channel.id, now());
+    } else {
+      log.info('address: refused', { channel: channel.id, author: trigger.authorId, turns: turnsSoFar, limit });
+    }
     log.info('mention: decided', {
       kind,
       reason: decision.reason,
