@@ -1,7 +1,9 @@
 // Attention, the cost rail in front of the address classifier: an unflagged line of a group place goes to the
-// classifier only while the persona wrote in that place within `address.attentionMinutes`, read at the moment of use.
-// Their own message opens or extends it (the self-message branch of handleMessage, the same place turns.notePost() is
-// called), and a verdict never closes it. The times are mirrored into `store.state.data.addressAttention`, numbers
+// classifier only while the persona wrote in that place, or accepted a call there, within `address.attentionMinutes`,
+// read at the moment of use. Their own message opens or extends it (the self-message branch of handleMessage, the same
+// place turns.notePost() is called), and so does a call whose turn the per-author rail lets start (decideAndLog in
+// src/pipeline/answer.ts), so a line written while that turn runs still reaches the classifier. A verdict never closes
+// it. The times are mirrored into `store.state.data.addressAttention`, numbers
 // only, so a restart does not make them deaf to the talk they just joined. createMessageHandler
 // (src/behavior/pipeline.ts) builds it once.
 
@@ -63,7 +65,7 @@ export function createAddressAttention({
   }
   loadAttention();
 
-  /** The persona's own message in a place: called wherever it is observed. */
+  /** The persona's own message in a place, or a call there whose turn starts. */
   function noteAttention(iface: string, placeId: string, ts: number): void {
     const key = keyOf(iface, placeId);
     lastPosts.set(key, ts);

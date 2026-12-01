@@ -172,6 +172,22 @@ test('a no to an alias line starts nothing', async () => {
   assert.equal(scene.started.length, 0);
 });
 
+test('a plain line of the caller reaches the classifier while the turn of an accepted alias call runs', async () => {
+  // Bug: only the persona's post opens attention, so what the caller writes before that post is dropped unseen.
+  const scene = door({ answer: 'yes' });
+  await scene.say(GROUP, 'Zefira?');
+  await scene.say(GROUP, 'καλημέρα σε όλους');
+  assert.equal(scene.calls.length, 2);
+});
+
+test('a no to an alias line leaves the next plain line outside attention', async () => {
+  // Bug: the alias gate itself opens attention, so a line that only mentions the name opens the classifier for all.
+  const scene = door({ answer: 'no' });
+  await scene.say(GROUP, 'Zefira is a nice name for a cat');
+  await scene.say(GROUP, 'καλημέρα σε όλους');
+  assert.equal(scene.calls.length, 1);
+});
+
 test('a line with no alias, no flag and no recent post of the persona never reaches the classifier', async () => {
   // Bug: the gate fires on any line, so every quiet message pays for a classifier call.
   const scene = door();
@@ -428,7 +444,9 @@ for (const shape of GROUP_SHAPES) {
 
 test('a line at the edge of the attention window is outside it', async () => {
   // Bug: an off-by-one opens the classifier for a minute more than the setting says.
-  const scene = doorAddressDoor({ attentionMinutes: 5 });
+  // The verdict is `no`: a `yes` starts a turn, and an accepted call opens attention again at its own time, which would
+  // move the edge this test measures from the persona's post.
+  const scene = doorAddressDoor({ attentionMinutes: 5, answer: 'no' });
   await scene.say(CHANNEL, { author: DOOR_ADDRESS_SELF });
   scene.clock.at += 5 * MINUTE - 1;
   await scene.say(CHANNEL);

@@ -277,6 +277,7 @@ export function createMessageHandler({
     holdCall,
     queuedFor,
     afterCallTurn,
+    noteAttention,
   });
 
   // The address classifier and the door's two paths through it.
