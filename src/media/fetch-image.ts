@@ -43,9 +43,12 @@ function codeOf(err: unknown): unknown {
 const ALLOWED_CONTENT_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const DEFAULT_CACHE_MAX_ENTRIES = 50;
 const DEFAULT_CACHE_TTL_MS = 10 * 60_000;
-// Production values, config cut of 2026-10-31.
-/** The largest picture downloaded for a caption, in bytes. */
-export const VISION_MAX_BYTES = 1500000;
+/**
+ * The largest picture downloaded for a caption, in bytes. The persona's own drawings reach 3.65 MB as measured, and the
+ * eyes read them from their bytes with no preview address.
+ */
+export const VISION_MAX_BYTES = 5000000;
+// Production value, config cut of 2026-10-31.
 /** The largest reference picture a drawing downloads, in bytes. */
 export const REFERENCE_MAX_BYTES = 4000000;
 

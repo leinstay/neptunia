@@ -133,7 +133,7 @@ import { createOwnerAccounts } from './memory/db/person-links.ts';
 import { createDmAhead } from './interface/dm-ahead.ts';
 import { createReads } from './interface/reads.ts';
 import { withStableNames } from './behavior/stable-names.ts';
-import { freshAttachmentUrl } from './media/gif-post.ts';
+import { freshAttachment } from './media/gif-post.ts';
 import type { AttachedItem } from './memory/describe.ts';
 import { describeDrawn } from './memory/describe.ts';
 import { createIntentionStores } from './intentions/store.ts';
@@ -575,10 +575,10 @@ async function buildCore(
     track: loopWatch.track,
     // An answer over its length is shortened on the analyzer.
     summarize,
-    // An attachment's address may lapse: its message is read again for a fresh one before each download.
+    // An attachment's addresses may lapse: its message is read again for fresh ones before each download.
     // `reads` is defined below and read at each call.
     freshAddress: (item: AttachedItem) =>
-      freshAttachmentUrl({
+      freshAttachment({
         reads,
         channel: { iface: currentIface() ?? identity.iface, chatId: chatOfPlace(store, item.placeId) ?? item.placeId },
         entry: { messageId: item.messageId, itemId: item.itemId },

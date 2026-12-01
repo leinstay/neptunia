@@ -96,8 +96,8 @@
 // embed, an attached .gif, a .gif link -- is converted to a short mp4 (the
 // first `media.gif.maxSeconds`) and summarised by the video model under the
 // video request rails. Every attachment with a message, a GIF included, is
-// downloaded from the address the `freshAddress` dependency reads from its
-// message again, else from its stored address. The description is cached under the GIF's own item id like a
+// downloaded from the addresses the `freshAddress` dependency reads from its
+// message again, a picture from its fresh preview address when the message gives one, else from its stored addresses. The description is cached under the GIF's own item id like a
 // picture's (so the transcript, the analyzer and the GIF library read it
 // unchanged), marked `watched: true`. The answer is prose, kept as one text on
 // one line and shown whole. A failed fetch, conversion or request, or an
@@ -135,6 +135,7 @@ import type { AudioDeps } from './describe-audio.ts';
 import { isRecord, propOf, isFiniteNumber } from './types.ts';
 import { watchedLengths } from '../media/classify.ts';
 import { createImageFetcher, VISION_MAX_BYTES } from '../media/fetch-image.ts';
+import type { FreshAttachment } from '../media/gif-post.ts';
 import { createVideoFetcher } from '../media/fetch-video.ts';
 import { audioMapSettings, videoAudioNote, withAudioNote } from '../media/audio-map.ts';
 import { isDirectUrlSite, publicVideoUrl, safeLocation, youtubeVideoId } from '../media/video-sites.ts';
@@ -537,10 +538,11 @@ type DescriberDeps = {
   /** Shortens an answer over `maxChars` (src/behavior/summarize.ts); none keeps every answer whole. */
   summarize?: (text: string, options: { maxChars: number; kind: SummaryKind }) => Promise<string>;
   /**
-   * A fresh address of an attachment, read from its message again (`item.placeId` the place of that message when the
-   * item names one, else the place it is described in); null, or no dependency, fetches the stored address.
+   * The fresh addresses of an attachment, its url and preview address, read from its message again (`item.placeId` the
+   * place of that message when the item names one, else the place it is described in); null, or no dependency, fetches
+   * the stored addresses.
    */
-  freshAddress?: (item: AttachedItem) => Promise<string | null>;
+  freshAddress?: (item: AttachedItem) => Promise<FreshAttachment | null>;
 };
 
 /** An attachment whose address is read again: the place it is described in and the message it came with. */
@@ -753,13 +755,13 @@ function buildDescriber({
   }
 
   /**
-   * `item` with the address to download it from: an attachment with a message to ask gets the address `freshAddress`
-   * reads from it in place of its stored url and preview address, else keeps its stored ones. A link, an embed, a sticker and an emoji ask nothing.
+   * `item` with the addresses to download it from: an attachment with a message to ask gets the url and preview address
+   * `freshAddress` reads from it in place of its stored ones, else keeps its stored ones. A link, an embed, a sticker and an emoji ask nothing.
    */
   async function addressed(placeId: string, item: MediaItem): Promise<MediaItem> {
     if (item.source !== 'attachment' || !item.messageId || !freshAddress) return item;
     const fresh = await freshAddress({ placeId, ...item });
-    return fresh ? { ...item, url: fresh, previewUrl: null } : item;
+    return fresh ? { ...item, url: fresh.url, previewUrl: fresh.previewUrl } : item;
   }
 
   /**
