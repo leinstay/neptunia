@@ -1159,7 +1159,7 @@
     },
     {
       "path": "src/pipeline/classifier-request.ts",
-      "purpose": "The request the address classifier sends about one new line: the channel's last lines, the author's stored aliases and the line itself as the candidate. Tested through the events tests.",
+      "purpose": "The request the address classifier sends about one new line: the channel's last lines, the message the line replies to when it is older than them, the author's stored aliases and the line itself as the candidate. Tested through the events tests.",
       "layer": "public",
       "imports": ["node:*", "src/**"],
       "test": "none"
