@@ -187,6 +187,8 @@ function door(options: DoorOptions = {}) {
     text?: string;
     mentioned?: boolean;
     replyToSelf?: boolean;
+    /** The id of the message the line replies to, in place of the default `m0` of `replyToSelf`. */
+    replyTo?: string;
     alsoMentions?: Array<string>;
   };
   /** Delivers one line of a member (or, with `author: SELF`, of the persona) in `shape`. */
@@ -208,7 +210,7 @@ function door(options: DoorOptions = {}) {
         sourceText: line.text ?? 'καλημέρα σε όλους',
         system: false,
         at: clock.at,
-        replyToId: line.replyToSelf ? 'm0' : null,
+        replyToId: line.replyToSelf ? (line.replyTo ?? 'm0') : null,
         replyPingAccountId: line.replyToSelf ? SELF : null,
         forwardedFrom: null,
         attachments: [],
@@ -228,7 +230,10 @@ function door(options: DoorOptions = {}) {
     await handler(wrongly<MessageReceived>(event));
     for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
   }
-  return { say, calls, started, facts, hot, clock, handler };
+  /** Puts a message into the chat of `shape` as the interface holds it, so its history and fetches find it. */
+  const seed = (shape: Shape, message: { authorId: string; text: string; messageId: string }) =>
+    adapterOf(shape.iface).seed(shape.place.id, message);
+  return { say, seed, calls, started, facts, hot, clock, handler };
 }
 
 // Aliases live in the persona's person record: they come from `selfNames`, the names given to `person:self`.
@@ -239,6 +244,23 @@ test('the names of the person record of the persona reach the classifier as an a
   const firstCall = scene.calls[0];
   const aliases = /<aliases>\n([\s\S]*?)\n<\/aliases>/.exec(JSON.parse(firstCall?.user ?? '""') as string)?.[1];
   assert.deepEqual(aliases?.split('\n'), ['Νόβα', 'Novita']);
+});
+
+test('a reply to a line of the persona older than the window shows that line, so the classifier knows whose it is', async () => {
+  // Bug: the candidate reads only "replying to an older message", the classifier cannot tell it answers the persona,
+  // and a member's long answer to the persona's question is judged as a remark to the room.
+  const scene = door();
+  scene.seed(CHANNEL, { authorId: SELF, text: 'ποια μουσική ακούς όταν είσαι λυπημένη;', messageId: 'p1' });
+  for (let i = 0; i < 20; i += 1) scene.seed(CHANNEL, { authorId: 'u2', text: `γραμμή ${i}`, messageId: `f${i}` });
+  await scene.say(CHANNEL, { replyToSelf: true, replyTo: 'p1', text: 'μόνο χαρούμενη, ποτέ λυπητερή' });
+  const [call] = scene.calls;
+  const user = JSON.parse(call?.user ?? '""') as string;
+  const candidate = user.slice(user.indexOf('<candidate>'));
+  assert.ok(
+    user.includes('ποια μουσική ακούς όταν είσαι λυπημένη;'),
+    'the persona line the candidate answers is shown'
+  );
+  assert.equal(candidate.includes(labels.transcript.replyToOld), false, 'the candidate names its target');
 });
 
 test('a person record with no names adds no block, and no configured trigger stands in for it', async () => {

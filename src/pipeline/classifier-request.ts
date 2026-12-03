@@ -1,9 +1,11 @@
 // The request of the address classifier about one new message: the prompt with the persona's name, their aliases from
-// their person record, the place's last lines, the author's stored aliases and the new message as the candidate. The
-// place's lines it reads are stored when memory lacks them (src/pipeline/keep-lines.ts). createMessageHandler (src/behavior/pipeline.ts) builds it once with createClassifierRequest.
+// their person record, the place's last lines, the message the candidate replies to when it lies outside them, the
+// author's stored aliases and the new message as the candidate. The place's lines it reads are stored when memory lacks
+// them (src/pipeline/keep-lines.ts). createMessageHandler (src/behavior/pipeline.ts) builds it once with createClassifierRequest.
 
 import { accountOf, sharedPlaceOf } from '../memory/addresses.ts';
 import { historyLines } from '../behavior/lines.ts';
+import { fetchReplyParents } from '../behavior/reply-parents.ts';
 import { fill, formatTranscript, renderTranscript } from '../format.ts';
 import type { MediaName } from '../memory/store-media-names.ts';
 import type { Reads } from '../interface/reads.ts';
@@ -64,7 +66,8 @@ export function createClassifierRequest({
    * The request of the address classifier about one new message: system =
    * `prompt` (classify/address.md, `{{name}}` filled), user = an `<aliases>` block with the persona's aliases, the
    * names the owner gave their person record (they change only with that record, so they go first), the last
-   * FOLLOW_UP_CONTEXT lines of the place, then an `<author>` block when the new message's
+   * FOLLOW_UP_CONTEXT lines of the place after the message the candidate replies to when it is older than them
+   * (fetchReplyParents, so the candidate's reply marker names whose line it answers), then an `<author>` block when the new message's
    * author has stored aliases (followUpAuthorLine), then the new message
    * wrapped in a `<candidate>` block (tags structural, not model-facing
    * wording). Pictures, stickers, emoji and videos carry the captions the
@@ -89,7 +92,12 @@ export function createClassifierRequest({
       contextLines > 0 ? await historyLines(reads, refOf(channel), { limit: contextLines, keep: keepLines }) : [];
     // A history line is a normalized line as lineOf gives it (src/behavior/lines.ts).
     const history = raw.filter((m) => m.id !== normalized.id) as unknown as Array<Line>;
-    const messages = [...history, normalized];
+    const parents = (await fetchReplyParents(reads, refOf(channel), raw, {
+      trigger: normalized,
+      recent: 0,
+      max: 1,
+    })) as unknown as Array<Line>;
+    const messages = [...parents, ...history, normalized];
     const placeId = sharedPlaceOf(store, channel);
     const { descriptions, videos } = await cachedFollowUpMedia(placeId, messages, config, ownPrefill);
     const items = formatTranscript(messages, {
