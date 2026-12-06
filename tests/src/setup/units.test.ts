@@ -177,6 +177,15 @@ test("system agent units bind nothing of the installing user's home, and their P
   }
 });
 
+for (const scope of ['user', 'system'] as const) {
+  test(`${scope} code agent unit puts the Python environment of its state folder first on PATH`, () => {
+    // Bug: the system Python stands first, so `pip` is missing or installs nowhere the next errand finds.
+    const text = renderUnit(template('neptunia-agent-code.service'), scope, VARS);
+    const [first] = (valuesOf(text, 'Environment').find((one) => one.startsWith('PATH=')) ?? '').slice(5).split(':');
+    assert.equal(first, `%S/${valuesOf(text, 'StateDirectory')[0]}/venv/bin`);
+  });
+}
+
 // The core finds the subharness backend: its unit carries the PATH of the installing
 // user's own tools and may write the backend's home, so the enable check reaches the binary and its login.
 
