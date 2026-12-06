@@ -38,6 +38,7 @@ import type { PublicationBoundary } from '../tools/publication.ts';
 import { log } from '../log.ts';
 import { portLimit } from '../interface/capabilities.ts';
 import { issueContext } from '../memory/db/scope.ts';
+import { SELF_PERSON } from '../memory/db/ids.ts';
 import { storedDiaryPublicationRefusal, recheck } from '../memory/db/publish.ts';
 import { NO_PLACES, publicationPlaces } from '../memory/db/diary-audience.ts';
 import { setSettings } from './diary.ts';
@@ -60,8 +61,8 @@ import type { StoredDelivery } from '../memory/db/publication-delivery.ts';
  */
 export type EntryPicture = { buffer: Uint8Array; mediaType: string; made?: 'self'; depicts?: ReadonlyArray<string> };
 
-/** The voice message of an entry: the ogg file, its length and its waveform. */
-export type EntryVoice = { ogg: Uint8Array; durationSecs: number; waveform: string };
+/** The voice message of an entry: the ogg file, its length, its waveform and the text as voiced. */
+export type EntryVoice = { ogg: Uint8Array; durationSecs: number; waveform: string; text: string };
 
 /** A file one of the persona's messages carries (an errand's file, a picture they repost): its name, bytes and type. */
 export type EntryFile = { message: number; name: string; data: Uint8Array; contentType: string | null };
@@ -204,7 +205,7 @@ function fileAttachment(file: EntryFile): Attachment {
 }
 
 /** The one file of a voice message: an ogg named by `at` (ms since the epoch), with its length and waveform. */
-export function voiceAttachment(voice: EntryVoice, at: number): Attachment {
+export function voiceAttachment(voice: Omit<EntryVoice, 'text'>, at: number): Attachment {
   return {
     name: `voice-${at.toString(36)}.ogg`,
     data: voice.ogg,
@@ -413,9 +414,19 @@ function mediaItems(entry: DiaryEntry): Array<MediaItem> {
   ];
 }
 
-/** What an audio `media` row of an entry keeps of its voice message: its length and its waveform. */
-function voiceExtra(voice: EntryVoice): { durationSec: number; waveform: string } {
-  return { durationSec: voice.durationSecs, waveform: voice.waveform };
+/**
+ * What an audio `media` row of an entry keeps of its voice message: its length, its waveform, the text as voiced, which
+ * memory keeps as the item's text form (src/memory/db/media-store.ts#writeEntryFiles), and the marks of a message the
+ * persona spoke.
+ */
+function voiceExtra(voice: EntryVoice): Row {
+  return {
+    made: 'self',
+    depicts: [SELF_PERSON],
+    text: voice.text,
+    durationSec: voice.durationSecs,
+    waveform: voice.waveform,
+  };
 }
 
 /** The settings of the publisher, read at each use. */

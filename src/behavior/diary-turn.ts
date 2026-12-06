@@ -120,7 +120,7 @@ export type EntrySceneUsed = { sets: Array<Array<string>>; used: Array<string>; 
 /**
  * The post of the place's diary an entry is (recordEntry): its gist and its first picture's scene on one line, the full
  * text, the entry's id as its `itemId`, how it is sent (`send`), with a voice message the text as voiced and its length,
- * and for an entry written in scenes the lines each scene kept (`scenes: [{ used }]`), which the memory database keeps
+ * which are also the gist and the text of an entry with no message, and for an entry written in scenes the lines each scene kept (`scenes: [{ used }]`), which the memory database keeps
  * in the entry's `extra`.
  */
 function diaryPostOf({
@@ -154,13 +154,15 @@ function diaryPostOf({
   const rendered = {
     messages: [...held.rendered],
   };
+  // An entry of the voice alone has no message: what was voiced is its text.
+  const texts = held.texts.length === 0 && voice ? [voice.text] : held.texts;
   const post = {
     at,
     kind,
-    gist: gistOf(held.texts.join(' ')),
+    gist: gistOf(texts.join(' ')),
     picture: first ? gistOf(first.text) : null,
     ...(set ? { pictures: staged.length } : {}),
-    text: held.texts.join('\n'),
+    text: texts.join('\n'),
     itemId: id,
     ...(voice ? { voice: { text: voice.text, durationSec: voice.durationSecs } } : {}),
     ...(scenes.length > 0 ? { scenes: scenes.map((one) => ({ used: [...one.used] })) } : {}),
@@ -247,7 +249,9 @@ export function recordEntry({
       mediaType: item.mediaType,
       ...(item.made === 'self' ? { made: item.made, depicts: item.depicts ?? [] } : {}),
     })),
-    voice: voice?.ogg ? { ogg: voice.ogg, durationSecs: voice.durationSecs, waveform: voice.waveform ?? '' } : null,
+    voice: voice?.ogg
+      ? { ogg: voice.ogg, durationSecs: voice.durationSecs, waveform: voice.waveform ?? '', text: voice.text }
+      : null,
     maxMessageBytes,
   };
   return {

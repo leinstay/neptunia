@@ -32,6 +32,7 @@ import { objectMediaCache } from '../../../src/memory/store-media.ts';
 import fs from 'node:fs';
 import { SELF_PERSON } from '../../../src/memory/db/ids.ts';
 import type { Db } from '../../../src/memory/db/types.ts';
+import { OBSERVATION_VERSION } from '../../../src/memory/db/observe.ts';
 
 const TEXT = 'ήσυχο βράδυ στο λιμάνι';
 
@@ -253,6 +254,19 @@ function setAndVoiceTurns(store: Awaited<ReturnType<typeof scene>>['store'], pic
   });
 }
 
+/** The voice item of the one entry memory holds: its text form, where that text comes from and its marks. */
+function voiceItem(memoryDb: Parameters<typeof dbOf>[0]) {
+  const row = dbOf(memoryDb)
+    .prepare(
+      `SELECT m.description AS text, json_extract(m.extra, '$.textOrigin') AS origin,
+              json_extract(m.extra, '$.made') AS made, json_extract(m.extra, '$.depicts') AS depicts
+         FROM media_links l JOIN media m ON m.id = l.media_id
+        WHERE l.owner_kind = 'diary' AND m.kind = 'voice'`
+    )
+    .get();
+  return { ...row };
+}
+
 // The order is the one a diary post goes out in from the turn: the voice is sent while the step's calls run, the
 // persona's message and the staged pictures after them (src/behavior/turn.ts, the act path). The publisher sends all three one
 // after another.
@@ -282,6 +296,31 @@ test('an entry with two pictures and a voice reaches the mirror as the voice, th
     [sent.map((message) => message.ref.messageId)],
     'the receipts name every message, the voice included'
   );
+  // Bug: the voice file reaches memory without its words, so the persona finds a voice message of theirs with no text.
+  assert.deepEqual(
+    voiceItem(core.memory.memoryDb),
+    { text: WALK, origin: 'voiced', made: 'self', depicts: JSON.stringify([SELF_PERSON]) },
+    'the item holds what was voiced and the mark of who spoke'
+  );
+});
+
+/** The observation of the persona's voice message `messageId` in the mirror, its attachment named `att-voice`. */
+const voiceEcho = (messageId: string) => ({
+  v: OBSERVATION_VERSION,
+  iface: 'fake',
+  authority: 'fake/global',
+  native: { kind: 'message', key: messageId, revision: 1 },
+  place: { authority: 'fake/global', key: 'channel:d1', kind: 'channel', chat: 'group' },
+  author: { kind: 'self' },
+  occurredAt: new Date(NOW).toISOString(),
+  observedAt: new Date(NOW).toISOString(),
+  text: '',
+  mentions: [],
+  direct: false,
+  relations: [],
+  media: [
+    { kind: 'voice', nativeRef: 'att-voice', availability: 'unknown', description: null, origin: null, extra: {} },
+  ],
 });
 
 // A row still queued is sent when the interface connects, also after a restart. The
@@ -319,6 +358,43 @@ test('an entry with pictures and a voice queued before a restart goes out whole 
     diaryPublications(core.memory.memoryDb).map((row) => row.receiptKeys),
     [sent.map((message) => message.ref.messageId)],
     'the receipts name every message, the voice included'
+  );
+});
+
+// After a restart the entry is read back from memory. The platform's echo of the voice message is observed before the
+// publisher names its attachment, so the entry's voice becomes the echo's item, which holds no words of its own.
+test('a voice sent after a restart keeps what was voiced on the item the echo made', async () => {
+  // Bug: the entry read back from memory has no voiced text, and the item the persona finds later is a bare voice message.
+  const core = await scene({ mirrors: [{ chatId: 'd1' }], connected: false });
+  const result = await setAndVoiceTurns(core.store).runTurn({
+    mode: 'diary',
+    diary: { kind: 'photoset', forced: true },
+    placeId: ROOT,
+  });
+  await core.store.flushSettled({});
+  await core.mirrors.publishEntry(entryOf(result));
+  const echoing = {
+    iface: 'fake',
+    send: async (chat: { iface: string; chatId: string }, content: Content) => {
+      const delivery = await world().port.send(chat, content);
+      const messageId = delivery.ref?.messageId ?? '';
+      const voice = (content.attachments ?? []).some((attachment) => attachment.contentType === 'audio/ogg');
+      if (!voice) return delivery;
+      await core.memory.memoryDb.observe(voiceEcho(messageId), null);
+      return { ...delivery, attachments: [{ messageId, attachmentId: 'att-voice' }] };
+    },
+  };
+  const restarted = createMirrors({
+    memoryDb: core.memory.memoryDb,
+    port: () => echoing,
+    now: () => NOW,
+    dataDir: core.memory.dataDir,
+  });
+  assert.equal(await restarted.drainQueued(), 1);
+  assert.deepEqual(
+    [voiceItem(core.memory.memoryDb).text, voiceItem(core.memory.memoryDb).origin],
+    [WALK, 'voiced'],
+    'the item of the echo holds what was voiced'
   );
 });
 

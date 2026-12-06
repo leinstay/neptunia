@@ -36,7 +36,8 @@ export type StoredEntry = { entry: DiaryEntry; missing: boolean; hasContent: boo
 function storedMedia(
   db: Db,
   id: string,
-  dataDir: string | null
+  dataDir: string | null,
+  voiced: string
 ): { pictures: Array<EntryPicture>; files: Array<EntryFile>; voice: DiaryEntry['voice']; missing: boolean } {
   const media = entryMedia(db, id);
   const pictures: Array<EntryPicture> = [];
@@ -58,7 +59,12 @@ function storedMedia(
       files.push({ message: own.message, name, data: buffer, contentType: mime });
     } else if (mime.startsWith('audio/')) {
       const durationSecs = typeof extra.durationSec === 'number' ? extra.durationSec : 0;
-      voice = { ogg: buffer, durationSecs, waveform: typeof extra.waveform === 'string' ? extra.waveform : '' };
+      voice = {
+        ogg: buffer,
+        durationSecs,
+        waveform: typeof extra.waveform === 'string' ? extra.waveform : '',
+        text: voiced,
+      };
     } else pictures.push({ buffer, mediaType: mime });
   }
   return { pictures, files, voice, missing };
@@ -72,7 +78,14 @@ export function storedEntry(db: Db, publication: Publication, dataDir: string | 
   const delivered = deliveryOf(publication);
   const given = Array.isArray(send?.messages) ? (send.messages as Array<string>) : null;
   const messages = delivered.messages ?? given ?? [publication.rendered ?? ''];
-  const { pictures, files, voice, missing } = storedMedia(db, publication.row_id, dataDir);
+  // The entry's post keeps the text as voiced (src/behavior/diary-turn.ts#recordEntry); an entry with no voice has none.
+  const spoken = (metadata.voice as { text?: unknown } | undefined)?.text;
+  const { pictures, files, voice, missing } = storedMedia(
+    db,
+    publication.row_id,
+    dataDir,
+    typeof spoken === 'string' ? spoken : ''
+  );
   return {
     entry: {
       id: publication.row_id,
