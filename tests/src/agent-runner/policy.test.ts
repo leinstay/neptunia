@@ -45,6 +45,29 @@ test('redactSecrets: ordinary text and paths survive', () => {
   assert.equal(redactSecrets(text), text);
 });
 
+test('redactSecrets: an assignment to a key or token name survives when its value is code, a word, a number or a path', () => {
+  // Bug: every `key=` and `token:` counts as a secret, so a Python file that sorts with `key=` is dropped from an
+  // errand's result and ordinary code in the agent's answer reads `[redacted]`.
+  for (const line of [
+    "events.sort(key=lambda e: (e[0], 0 if e[1] == 'off' else 1))",
+    "track.append(MetaMessage('key_signature', key='Am', time=0))",
+    ' * Author: github.com',
+    'const token = tokens[index + 1];',
+    'auth_url = "https://example.org/oauth2/token"',
+    'key_file = "/etc/ssl/private/server2.pem"',
+    'max_tokens: 4096000000',
+    'password_label = "Enter the password of account 2"',
+    'const authHeader = headersOf(request2);',
+  ])
+    assert.equal(redactSecrets(line), line);
+});
+
+test('redactSecrets: an assignment whose value mixes letters and digits is redacted, quoted or bare', () => {
+  // Bug: the narrowed rule lets a copied `.env` line or a config password through.
+  assert.equal(redactSecrets('DB_PASSWORD=hunter2hunter'), `DB_PASSWORD=${REDACTED}`);
+  assert.equal(redactSecrets("api_token: 'q7Lm2pXw9z'"), `api_token: ${REDACTED}`);
+});
+
 test('containsSecret: true exactly when redactSecrets would change the text', () => {
   assert.equal(containsSecret(`OPENROUTER_API_KEY=sk-or-v1-${'ab12'.repeat(16)}`), true);
   assert.equal(containsSecret('The café is on /srv/neptunia-dev/neptunia-core/src/index.js and θάλασσα.'), false);
