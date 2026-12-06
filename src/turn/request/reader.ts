@@ -132,6 +132,8 @@ export type ReaderInput = {
   mediaNameOf: (name: string) => MediaName | null;
   /** A custom emoji's or a sticker's description by its media key, null when none is known. */
   describe: (key: string) => string | null;
+  /** The stable names of the custom emoji the turn's place offers, null when it offers none. */
+  offeredEmoji: ReadonlySet<string> | null;
   tempoText: string;
   inner: InnerParts;
   /** A diary request's past entries and own parts of `<inner>`; null on any other kind. */
@@ -888,11 +890,11 @@ function listedOf(given: ReaderInput, offered: Offered, fit: Fit, bodies: Bodies
 
 /**
  * The body of the legend `<media>`: each custom emoji whose stable name stands in a block the frame lists, and the
- * stickers of the kept lines of `<chat>` and `<meanwhile>`.
+ * stickers of the kept lines of `<chat>` and `<meanwhile>`. An emoji the turn's place does not offer is marked.
  */
 function legendOf(given: ReaderInput, texts: ReadonlyArray<string>, stickers: ReadonlyArray<SeenSticker>): string {
   if (!given.mediaNameOf) return '';
-  return legendText(legendItems(texts, stickers, given.mediaNameOf, given.describe), given.labels);
+  return legendText(legendItems(texts, stickers, given.mediaNameOf, given.describe, given.offeredEmoji), given.labels);
 }
 
 /** The stickers the kept lines of `<chat>` and the kept `<meanwhile>` windows show. */

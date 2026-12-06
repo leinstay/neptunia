@@ -436,7 +436,8 @@
     "legend": {
       "line": "{name} {platformName}: {text}",
       "lineNoText": "{name} {platformName}, no description yet",
-      "unreadable": "{name} {platformName}, cannot be seen"
+      "unreadable": "{name} {platformName}, cannot be seen",
+      "elsewhere": "{line} [not postable here]"
     },
     "attitudes": {
       "header": "People you feel most strongly about, warm and cool. This is background; draw on it when someone comes up or when people are the topic, but never read it out as a list or name the labels.",
