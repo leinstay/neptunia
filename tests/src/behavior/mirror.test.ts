@@ -373,6 +373,7 @@ test('a voice sent after a restart keeps what was voiced on the item the echo ma
   });
   await core.store.flushSettled({});
   await core.mirrors.publishEntry(entryOf(result));
+  const { memoryDb } = core.memory;
   const echoing = {
     iface: 'fake',
     send: async (chat: { iface: string; chatId: string }, content: Content) => {
@@ -380,7 +381,7 @@ test('a voice sent after a restart keeps what was voiced on the item the echo ma
       const messageId = delivery.ref?.messageId ?? '';
       const voice = (content.attachments ?? []).some((attachment) => attachment.contentType === 'audio/ogg');
       if (!voice) return delivery;
-      await core.memory.memoryDb.observe(voiceEcho(messageId), null);
+      await memoryDb.observe(voiceEcho(messageId), null);
       return { ...delivery, attachments: [{ messageId, attachmentId: 'att-voice' }] };
     },
   };
