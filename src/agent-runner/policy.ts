@@ -50,11 +50,22 @@ function looksRandom(run: string): boolean {
 }
 
 /**
+ * Whether the value of a key, token or password assignment reads as a secret: eight or more characters with a letter
+ * and a digit, and none of the marks of code, prose, an address or a path. `key=lambda`, `key='Am'` and
+ * `Author: github.com` are assignments of ordinary code and text, and a file that holds one is still delivered.
+ */
+function isSecretValue(value: string): boolean {
+  const bare = value.replace(/^["']|["']$/g, '');
+  if (bare.length < 8 || /[\s([{<]|:\/\/|^[~.]?\//.test(bare)) return false;
+  return /[A-Za-z]/.test(bare) && /\d/.test(bare);
+}
+
+/**
  * `text` with secret-looking strings replaced by `[redacted]`: private-key
  * blocks, SSH key material, URL credentials (`user:pass@`), bearer tokens,
  * known key prefixes (`sk-`, `xai-`, `AKIA`, `ghp_`, ...), three-part dotted
  * tokens (JWT, bot tokens), the values of key/token/secret/password
- * assignments (`KEY=...`, `"password": "..."`), hex runs of 32+ characters
+ * assignments that read as a secret (`KEY=...`, `"password": "..."`, see `isSecretValue`), hex runs of 32+ characters
  * with a digit and a letter, and mixed-case alphanumeric runs of 32+ with a
  * digit. Pure.
  */
@@ -67,7 +78,7 @@ export function redactSecrets(text: string): string {
     .replace(PREFIXED, REDACTED)
     .replace(DOTTED_TOKEN, REDACTED)
     .replace(ASSIGNMENT, (whole: string, name: string, quote: string, sep: string, value: string) =>
-      value.includes(REDACTED) ? whole : `${name}${quote}${sep}${REDACTED}`
+      value.includes(REDACTED) || !isSecretValue(value) ? whole : `${name}${quote}${sep}${REDACTED}`
     )
     .replace(HEX_RUN, (run) => (/\d/.test(run) && /[A-Fa-f]/.test(run) ? REDACTED : run))
     .replace(LONG_RUN, (run) => (looksRandom(run) ? REDACTED : run));
