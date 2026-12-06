@@ -572,7 +572,10 @@ test('diary voice: an entry of the voice alone is recorded with its voiced text 
     diary: { kind: 'thought', forced: true },
   });
   assert.equal(loose(result).outcome, 'spoke');
-  assert.equal(loose(appendedPost(store).post.voice).text, '[soft] bonsoir');
+  const { post } = appendedPost(store);
+  assert.equal(loose(post.voice).text, '[soft] bonsoir');
+  // Bug: an entry of the voice alone has an empty gist and text, so the diary list shows a blank line for it.
+  assert.deepEqual([post.gist, post.text], ['[soft] bonsoir', '[soft] bonsoir']);
 });
 
 // The writer on the turn frame: the turn
