@@ -33,17 +33,18 @@ const LABELS = {
     line: '{name} {platformName}: {text}',
     lineNoText: 'NOTEXT {name} {platformName}',
     unreadable: 'UNSEEN {name} {platformName}',
+    elsewhere: 'ELSEWHERE {line}',
   },
 };
 
 type Item = Parameters<typeof legendText>[0][number];
 
 function emoji(name: string, platformName: string, text: string | null, iface = 'discord'): Item {
-  return { iface, kind: 'emoji', name, platformName, text, readable: true };
+  return { iface, kind: 'emoji', name, platformName, text, readable: true, isOffered: true };
 }
 
 function sticker(name: string, platformName: string, text: string | null, readable = true): Item {
-  return { iface: 'discord', kind: 'sticker', name, platformName, text, readable };
+  return { iface: 'discord', kind: 'sticker', name, platformName, text, readable, isOffered: true };
 }
 
 /** The subtags of `text` in the order they open, nested ones included. */
@@ -109,6 +110,23 @@ test('legendText writes a sticker with no picture in unreadable, whatever text i
   assert.deepEqual(kindLines(text, 'discord', 'stickers'), ['UNSEEN s13 dance_loop']);
 });
 
+test('legendText wraps the line of an emoji the place does not offer in elsewhere, described or not', () => {
+  // Bug: an emoji seen in a line from another server reads like one of the place, and the persona posts its name as text.
+  const text = legendText(
+    [
+      { ...emoji('e23', 'kekw', 'a frog laughing'), isOffered: false },
+      { ...emoji('e24', 'wavey', null), isOffered: false },
+      emoji('e25', 'pogcat', 'a surprised cat face'),
+    ],
+    LABELS
+  );
+  assert.deepEqual(kindLines(text, 'discord', 'emojis'), [
+    'ELSEWHERE :e23: kekw: a frog laughing',
+    'ELSEWHERE NOTEXT :e24: wavey',
+    ':e25: pogcat: a surprised cat face',
+  ]);
+});
+
 const ELENI = personEntry('111', 'Ελένη', { evidence: 'counterpart', relation: 'ΣΧΕΣΗ-ΕΛΕΝΗΣ' });
 
 const AS_ELENI: FrameParty = { personId: ELENI.personId, accountId: 'fake:111', nativeId: '111', name: 'Ελένη' };
@@ -131,6 +149,7 @@ const LEGEND_LABELS = {
     line: '{name} {platformName}: {text}',
     lineNoText: 'NOTEXT {name} {platformName}',
     unreadable: 'UNSEEN {name} {platformName}',
+    elsewhere: 'ELSEWHERE {line}',
   },
 };
 
@@ -327,6 +346,7 @@ const PROMPT_EMOJI_LEGEND_LABELS = {
     line: '{name} {platformName}: {text}',
     lineNoText: 'NOTEXT {name} {platformName}',
     unreadable: 'UNSEEN {name} {platformName}',
+    elsewhere: 'ELSEWHERE {line}',
   },
 };
 
@@ -443,6 +463,39 @@ test('buildRequest: an emoji with no description yet reads lineNoText and a stic
   const legend = legendOf(built) ?? '';
   assert.deepEqual(promptEmojiKindLines(legend, 'discord', 'emojis'), ['NOTEXT :e24: wavey']);
   assert.deepEqual(promptEmojiKindLines(legend, 'discord', 'stickers'), ['UNSEEN s13 dance_loop']);
+});
+
+const BOTH_EMOJI = [
+  chatLine('1', ':e23: :e24:', [
+    { id: '9', name: 'e23' },
+    { id: '10', name: 'e24' },
+  ]),
+];
+const BOTH_TOLD = new Map([
+  ['emoji:9', 'a surprised cat face'],
+  ['emoji:10', 'a cat waving a paw'],
+]);
+
+test('buildRequest: an emoji of the chat that the place does not offer reads elsewhere, one the place offers reads plain', () => {
+  // Bug: the legend shows a visitor's emoji from another server like the place's own, and the persona's `:e24:` goes
+  // out as text.
+  const built = buildRequest({
+    ...legendInput(BOTH_EMOJI, BOTH_TOLD),
+    customEmoji: [{ id: '9', name: 'e23', platformName: 'pogcat', animated: false }],
+  });
+  assert.deepEqual(promptEmojiKindLines(legendOf(built) ?? '', 'discord', 'emojis'), [
+    ':e23: pogcat: a surprised cat face',
+    'ELSEWHERE :e24: wavey: a cat waving a paw',
+  ]);
+});
+
+test('buildRequest: no emoji reads elsewhere when the place offers no custom emoji', () => {
+  // Bug: a place whose interface has no custom emoji, or the switch off, marks every emoji the persona reads.
+  const built = buildRequest({ ...legendInput(BOTH_EMOJI, BOTH_TOLD), customEmoji: [] });
+  assert.deepEqual(promptEmojiKindLines(legendOf(built) ?? '', 'discord', 'emojis'), [
+    ':e23: pogcat: a surprised cat face',
+    ':e24: wavey: a cat waving a paw',
+  ]);
 });
 
 test('buildRequest: a description of 1,400 characters stands whole in its legend line', () => {

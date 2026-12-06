@@ -1,7 +1,9 @@
 // The body of the root block `<media>`, the legend: each custom emoji a block of the request names and each sticker the
 // lines of `<chat>` and `<meanwhile>` show stands once, under its interface and its kind, with its stable name, its platform name and its whole
-// description. A line of chat holds the stable name alone. The reader (src/turn/request/reader.ts) gathers the items
-// after the cuts and prints the block between `<meanwhile>` and `<chat>`.
+// description. A line of chat holds the stable name alone. An emoji the turn's place does not offer, such as one a
+// person brought from another root, reads `legend.elsewhere`, because the persona's own `:e23:` of it goes out as
+// text. The reader (src/turn/request/reader.ts) gathers the items after the cuts and prints the block between
+// `<meanwhile>` and `<chat>`.
 import { fill } from '../../format.ts';
 import type { MediaName } from '../../memory/store-media-names.ts';
 import type { Labels } from './types.ts';
@@ -11,7 +13,10 @@ type Kind = 'emoji' | 'sticker';
 /** The labels the legend reads. */
 type LegendLabels = Pick<Labels, 'legend'>;
 
-/** One thing of the legend: its interface, kind, stable name, platform name, description and whether it has a picture. */
+/**
+ * One thing of the legend: its interface, kind, stable name, platform name, description, whether it has a picture and
+ * whether the turn's place offers it to the persona.
+ */
 export type LegendItem = {
   iface: string;
   kind: Kind;
@@ -19,6 +24,7 @@ export type LegendItem = {
   platformName: string;
   text: string | null;
   readable: boolean;
+  isOffered: boolean;
 };
 
 /** A sticker a line shows: its stable name, the text form the line carries and whether it has a picture. */
@@ -35,12 +41,20 @@ const KIND_TAGS: ReadonlyArray<[Kind, string]> = [
 /** The number of a stable name, so `e3` stands before `e12`. */
 const numberOf = (name: string): number => Number(name.slice(1));
 
-/** One line of the legend: `legend.unreadable` for a sticker with no picture, `legend.lineNoText` with no description. */
+/**
+ * One line of the legend: `legend.unreadable` for a sticker with no picture, `legend.lineNoText` with no description,
+ * and either inside `legend.elsewhere` for a thing the place does not offer.
+ */
 function lineOf(item: LegendItem, labels: LegendLabels): string {
   const name = item.kind === 'emoji' ? `:${item.name}:` : item.name;
   const values = { name, platformName: item.platformName, text: item.text ?? '' };
-  if (!item.readable) return fill(labels.legend?.unreadable ?? '', values);
-  return fill((item.text ? labels.legend?.line : labels.legend?.lineNoText) ?? '', values);
+  const template = item.readable
+    ? item.text
+      ? labels.legend?.line
+      : labels.legend?.lineNoText
+    : labels.legend?.unreadable;
+  const line = fill(template ?? '', values);
+  return item.isOffered ? line : fill(labels.legend?.elsewhere ?? '', { line });
 }
 
 /** The legend's body: interfaces by id, emojis before stickers, things in the order of their numbers; '' for none. */
@@ -63,13 +77,16 @@ export function legendText(items: ReadonlyArray<LegendItem>, labels: LegendLabel
 /**
  * The things of the legend: each custom emoji whose stable name stands in `texts`, and each of `stickers`, once, as the
  * store's names know them. `describe` reads a description by its media key, `emoji:<id>` or `sticker:<id>`. A name the
- * store does not hold is left out: a person can type `:e99:` for a name nothing holds.
+ * store does not hold is left out: a person can type `:e99:` for a name nothing holds. `offered` holds the stable names
+ * of the emoji the turn's place offers, and an emoji outside it is not offered. It is null for a text nobody answers
+ * with an emoji and for a place that offers none, where every emoji counts as offered.
  */
 export function legendItems(
   texts: ReadonlyArray<string>,
   stickers: ReadonlyArray<SeenSticker>,
   nameOf: (name: string) => MediaName | null,
-  describe: (key: string) => string | null
+  describe: (key: string) => string | null,
+  offered: ReadonlySet<string> | null
 ): Array<LegendItem> {
   const items = new Map<string, LegendItem>();
   const add = (name: string, kind: Kind, seen: SeenSticker | null): void => {
@@ -77,7 +94,8 @@ export function legendItems(
     if (!row || row.kind !== kind) return;
     const text = seen?.text ?? describe(`${kind}:${row.nativeId}`);
     const readable = seen?.readable ?? true;
-    items.set(name, { iface: row.iface, kind, name, platformName: row.platformName, text, readable });
+    const isOffered = kind === 'sticker' || offered === null || offered.has(name);
+    items.set(name, { iface: row.iface, kind, name, platformName: row.platformName, text, readable, isOffered });
   };
   for (const text of texts) for (const [, name] of text.matchAll(EMOJI_NAME_RE)) add(name, 'emoji', null);
   for (const sticker of stickers) add(sticker.name, 'sticker', sticker);
@@ -102,7 +120,14 @@ const toldOf = (item: Loose): string | null => textOf(looseOf(item.told)?.text);
 export function legendLabelsOf(labels: unknown): LegendLabels {
   const legend = looseOf(looseOf(labels)?.legend);
   const pick = (key: string): string => textOf(legend?.[key]) ?? '';
-  return { legend: { line: pick('line'), lineNoText: pick('lineNoText'), unreadable: pick('unreadable') } };
+  return {
+    legend: {
+      line: pick('line'),
+      lineNoText: pick('lineNoText'),
+      unreadable: pick('unreadable'),
+      elsewhere: pick('elsewhere'),
+    },
+  };
 }
 
 /**
@@ -136,7 +161,7 @@ export function messagesLegend(
     })
   );
   return legendText(
-    legendItems(texts, stickers, nameOf, (key) => told.get(key) ?? null),
+    legendItems(texts, stickers, nameOf, (key) => told.get(key) ?? null, null),
     labels
   );
 }

@@ -294,6 +294,7 @@ export function framedBuild(given: RequestInput, steps: FramedSteps): BuildReque
     chatStickers: chatStickersOf(given.history),
     mediaNameOf: given.mediaNameOf,
     describe: describerOf(given),
+    offeredEmoji: base.customEmoji.length > 0 ? new Set(base.customEmoji.map((emoji) => emoji.name)) : null,
     tempoText,
     inner: {
       myDay: own.myDayText ? [own.myDayText] : [],

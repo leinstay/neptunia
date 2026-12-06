@@ -83,7 +83,7 @@ export type Labels = {
   readonly affinity?: { readonly bands?: LabelGroup };
   /** `<attitudes>` of `<self>`: `header`, and `line` with `{who}` and `{band}` (src/turn/request/attitudes.ts). */
   readonly attitudes?: LabelGroup;
-  /** The legend `<media>`: `line`, `lineNoText` and `unreadable` (src/turn/request/legend.ts). */
+  /** The legend `<media>`: `line`, `lineNoText`, `unreadable`, and `elsewhere` with `{line}` (src/turn/request/legend.ts). */
   readonly legend?: LabelGroup;
   readonly lore?: LabelGroup;
   /** `<lessons>` of `<self>`: `header`, and `line` with `{text}` and `{from}` (src/turn/request/lessons.ts). */
