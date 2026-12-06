@@ -34,8 +34,9 @@ ExecStart=/opt/node/bin/node bin/neptunia.ts errand-runner --unit code
 # Node's folder goes on the PATH; the backend is started by its path in the private layer.
 # The first folder is a Python environment in the unit's state folder (%S), which the
 # agent may write: once a deployment makes it, `pip` installs there and the next
-# errand finds the package. A missing folder is skipped.
-Environment=PATH=%S/neptunia-agent-code/venv/bin:/home/neptunia/.local/bin:/opt/node/bin:/usr/local/bin:/usr/bin:/bin
+# errand finds the package. The second holds the programs of the Node packages the
+# agent installs into the state folder. A missing folder is skipped.
+Environment=PATH=%S/neptunia-agent-code/venv/bin:%S/neptunia-agent-code/node_modules/.bin:/home/neptunia/.local/bin:/opt/node/bin:/usr/local/bin:/usr/bin:/bin
 # The bot's data directory, set as in the core unit (deploy/neptunia-core.service).
 # The runner reads the local agents and prompts under agents/ of NEPTUNIA_DATA_DIR
 # (the tracked agents/ stay in the checkout; a local prompt this
