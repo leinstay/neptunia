@@ -178,11 +178,13 @@ test("system agent units bind nothing of the installing user's home, and their P
 });
 
 for (const scope of ['user', 'system'] as const) {
-  test(`${scope} code agent unit puts the Python environment of its state folder first on PATH`, () => {
-    // Bug: the system Python stands first, so `pip` is missing or installs nowhere the next errand finds.
+  test(`${scope} code agent unit puts the Python environment and the Node programs of its state folder first on PATH`, () => {
+    // Bug: the system Python stands first, so `pip` is missing or installs nowhere the next errand finds; or the
+    // program of a Node package the agent installed is not found by its name.
     const text = renderUnit(template('neptunia-agent-code.service'), scope, VARS);
-    const [first] = (valuesOf(text, 'Environment').find((one) => one.startsWith('PATH=')) ?? '').slice(5).split(':');
-    assert.equal(first, `%S/${valuesOf(text, 'StateDirectory')[0]}/venv/bin`);
+    const dirs = (valuesOf(text, 'Environment').find((one) => one.startsWith('PATH=')) ?? '').slice(5).split(':');
+    const state = `%S/${valuesOf(text, 'StateDirectory')[0]}`;
+    assert.deepEqual(dirs.slice(0, 2), [`${state}/venv/bin`, `${state}/node_modules/.bin`]);
   });
 }
 
