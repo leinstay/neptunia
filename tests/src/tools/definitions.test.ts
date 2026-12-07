@@ -216,6 +216,17 @@ test('the quirks of the mapping are kept', () => {
   assert.equal(BY_NAME.get('intention.update')?.params, INTENT_PARAMS.update);
 });
 
+test('intentArgs hands the operation the standing of a call', () => {
+  // Bug: the argument is in the schema and the operation reads it, but the mapping drops it, so a task asked to last
+  // until it is cancelled gets the expiry of any recurring intention and the call still answers ok.
+  assert.deepStrictEqual(intentArgs('add')({ text: 't', every: 'day', standing: 'true' }), {
+    action: 'add',
+    text: 't',
+    every: 'day',
+    standing: 'true',
+  });
+});
+
 test('the result of a skill: job for the background one, data for a read, effect for the rest', () => {
   for (const definition of SKILL_DEFINITIONS) {
     // The three errand tools are the background jobs.
