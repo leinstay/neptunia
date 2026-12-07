@@ -54,7 +54,7 @@ test('a fresh install gets the npm cache line and a Python environment in the st
 });
 
 test('a second run makes nothing again and keeps an .npmrc edited by hand', async () => {
-  // Bug: every deploy builds the environment again over the agent's packages, or resets the owner's npm settings.
+  // Bug: every deploy builds the environment again over the agent's packages, or resets the npm settings of the deployment.
   const { target, run, calls, folder } = rig();
   await packagesStep(target, run);
   fs.writeFileSync(path.join(folder, '.npmrc'), 'cache=/elsewhere\nregistry=https://example.org/\n');
