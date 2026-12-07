@@ -119,9 +119,9 @@ const closedCode = (record: Intention): string => (isFiniteNumber(record.sleptAt
 
 /**
  * Whether `record` may be seen and moved where the caller is: a private chat's intention only in
- * that chat (`dmChatId`) and in the place the persona named for it (`chatId`), where its turn begins, any with `all`
- * (the owner's command, the engine) or with `context.memory.openPrivate` in `config`. Where an intention lands is its
- * own and none of this.
+ * that chat (`dmChatId`) and in the place the persona named for it (`chatId`), where its turn begins,
+ * any with `all` (the owner's command, the engine) or with `context.memory.openPrivate` in `config`.
+ * Where an intention lands is its own and none of this.
  */
 function visibleTo(
   record: Intention,
