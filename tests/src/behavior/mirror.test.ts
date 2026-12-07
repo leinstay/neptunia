@@ -333,7 +333,12 @@ test('an entry with pictures and a voice queued before a restart goes out whole 
     placeId: ROOT,
   });
   await core.store.flushSettled({});
-  await core.mirrors.publishEntry(entryOf(result));
+  // The first picture shows the persona, as a picture drawn with them in it does.
+  const entry = entryOf(result);
+  const [first] = (entry as { pictures?: Array<{ depicts?: Array<string> }> }).pictures ?? [];
+  assert.ok(first, 'the entry holds its pictures');
+  first.depicts = [SELF_PERSON];
+  await core.mirrors.publishEntry(entry);
   assert.deepEqual(world().port.messagesIn('d1'), [], 'queued while no interface is connected');
   // The process restarts: a new publisher over the same memory and data directory, then the interface connects.
   const restarted = createMirrors({
@@ -358,6 +363,22 @@ test('an entry with pictures and a voice queued before a restart goes out whole 
     diaryPublications(core.memory.memoryDb).map((row) => row.receiptKeys),
     [sent.map((message) => message.ref.messageId)],
     'the receipts name every message, the voice included'
+  );
+  // Bug: the entry read back from memory has pictures with no marks, and the send writes them over the stored ones.
+  assert.deepEqual(
+    dbOf(core.memory.memoryDb)
+      .prepare(
+        `SELECT json_extract(m.extra, '$.made') AS made, json_extract(m.extra, '$.depicts') AS depicts
+           FROM media_links l JOIN media m ON m.id = l.media_id
+          WHERE l.owner_kind = 'diary' AND m.kind = 'image' ORDER BY l.position`
+      )
+      .all()
+      .map((row) => [row.made, row.depicts]),
+    [
+      ['self', JSON.stringify([SELF_PERSON])],
+      ['self', null],
+    ],
+    'each picture keeps the mark of who drew it and whom it shows'
   );
 });
 

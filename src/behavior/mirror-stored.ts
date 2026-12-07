@@ -1,7 +1,7 @@
 // A diary entry as memory holds it, for a publication that goes out after the turn that wrote it: the messages as first
 // sent (the publication's `delivery`, else the `diary` row's `send`, else the rendered text as one message) and its
-// `media` rows with their files under the data directory, in their numbering: the pictures, the voice file and the files
-// of the messages. A file that cannot be read makes the entry `missing`: the publisher posts nothing of it, since a
+// `media` rows with their files under the data directory, in their numbering: the pictures with their marks, the voice file
+// and the files of the messages. A file that cannot be read makes the entry `missing`: the publisher posts nothing of it, since a
 // partial post could not be completed later.
 
 import { entryMedia } from '../memory/db/media-store.ts';
@@ -27,6 +27,13 @@ function objectOf(text: unknown): Row {
     // An unreadable extra holds nothing of the entry.
     return {};
   }
+}
+
+/** The marks a picture's `media` row keeps of the persona's own drawing: `made` and the person ids of `depicts`. */
+function marksOf(extra: Row): Pick<EntryPicture, 'made' | 'depicts'> {
+  if (extra.made !== 'self') return {};
+  const depicts = Array.isArray(extra.depicts) ? (extra.depicts as Array<string>) : [];
+  return { made: 'self', ...(depicts.length > 0 ? { depicts } : {}) };
 }
 
 /** What a stored entry comes to: the entry, whether a file of it is gone, and whether it has any content yet. */
@@ -65,7 +72,7 @@ function storedMedia(
         waveform: typeof extra.waveform === 'string' ? extra.waveform : '',
         text: voiced,
       };
-    } else pictures.push({ buffer, mediaType: mime });
+    } else pictures.push({ buffer, mediaType: mime, ...marksOf(extra) });
   }
   return { pictures, files, voice, missing };
 }
