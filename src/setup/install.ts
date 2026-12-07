@@ -37,6 +37,8 @@ export type UnitTarget = {
   xdgConfigHome?: string;
   /** the unit folder, instead of the default of the scope */
   unitDir?: string;
+  /** the folder the units' state folders lie under, instead of the default of the scope */
+  stateHome?: string;
 };
 
 /** The unit folder of the scope: `/etc/systemd/system`, or the user manager's folder under the config home. */

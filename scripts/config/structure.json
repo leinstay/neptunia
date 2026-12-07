@@ -494,7 +494,7 @@
     },
     {
       "path": "src/setup/",
-      "purpose": "`neptunia setup`: the unit templates rendered for the installing user, the nine steps, the writing of the units, and the questions for the persona's subharness backends and two mechanics.",
+      "purpose": "`neptunia setup`: the unit templates rendered for the installing user, the ten steps, the writing of the units, and the questions for the persona's subharness backends and two mechanics.",
       "layer": "public",
       "imports": ["node:*", "src/**"],
       "test": "required"

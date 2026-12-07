@@ -1436,6 +1436,7 @@ function setupOptions({ system, node }: { system: boolean; node?: string }): Set
     dataDir: where.dataDir,
     node: nodeOf({ given: node, argv0: process.argv0, execPath: process.execPath, pathEnv: process.env.PATH }),
     ...(process.env.XDG_CONFIG_HOME ? { xdgConfigHome: process.env.XDG_CONFIG_HOME } : {}),
+    ...(!system && process.env.XDG_STATE_HOME ? { stateHome: process.env.XDG_STATE_HOME } : {}),
   };
 }
 
