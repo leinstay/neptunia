@@ -196,8 +196,8 @@ function intentionLine(request: string): string {
   return lines.find((one) => one.includes('ΣΚΟΠΟΣ-ΣΤΟ-ΔΩΜΑΤΙΟ')) ?? '';
 }
 
-/** The intention turn of the room `c1` with one open intention that begins in that room. */
-async function intentionTurn(destination = 'c1'): Promise<string> {
+/** The intention turn of the room `c1` with one open intention that begins in `destination`, set where `from` says. */
+async function intentionTurn(destination = 'c1', from: { placeId?: string; scope?: 'dm' } = {}): Promise<string> {
   const world = serviceWorld();
   try {
     const due = { id: '' };
@@ -216,6 +216,7 @@ async function intentionTurn(destination = 'c1'): Promise<string> {
           purpose: 'ΣΚΟΠΟΣ-ΣΤΟ-ΔΩΜΑΤΙΟ',
           dueAt: TURN_NOW - MIN,
           destination,
+          ...from,
           by: 'persona',
         }) as { intention?: { id: string } };
         due.id = made.intention?.id ?? '';
@@ -242,5 +243,11 @@ describe('the tail lines of a reply turn', () => {
     const { spatial } = shippedLabels;
     const unnamed: unknown = spatial?.unnamed;
     assert.ok(typeof unnamed === 'string' && unnamed !== '' && !line.includes(unnamed), line);
+  });
+
+  test("the turn in the room a private chat's intention begins in lists that intention", async () => {
+    // Bug: the block lists what a server turn may see, so the intention the turn woke for is missing from its own turn.
+    const request = await intentionTurn('c1', { placeId: 'd1', scope: 'dm' });
+    assert.notEqual(intentionLine(request), '');
   });
 });

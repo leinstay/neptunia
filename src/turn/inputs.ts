@@ -66,7 +66,7 @@ const isTaskList = (value: unknown): value is ReadonlyArray<ListedTask> => Array
 
 /** The intentions service (src/intentions/service.ts), as far as `<intentions>` lists from it. */
 type InputsIntentions = {
-  view: (options: { dmChatId: string | null }) => unknown;
+  view: (options: { dmChatId: string | null; chatId: string | null }) => unknown;
 } | null;
 
 /** The inner life's places view (src/behavior/inner.ts#places). */
@@ -298,7 +298,7 @@ export function createInputs(ctx: InputsContext): Inputs {
 
   /**
    * The request's `<intentions>` body (features.intentions exactly true, read now): the persona's open
-   * intentions (`intentions.view`: a private chat's own only in that chat), cut to `context.caps.intentions` tokens (src/intentions/blocks.ts).
+   * intentions (`intentions.view`: a private chat's own only in that chat and where it begins), cut to `context.caps.intentions` tokens (src/intentions/blocks.ts).
    * A place in a line is a place token the request builder names (src/turn/request/text.ts#placeToken).
    * '' with the switch off, without the service, or with nothing to show.
    */
@@ -313,7 +313,7 @@ export function createInputs(ctx: InputsContext): Inputs {
     if (!intentions) return '';
     let shown: unknown = [];
     try {
-      shown = intentions.view({ dmChatId: isDm ? String(channel.id) : null });
+      shown = intentions.view({ dmChatId: isDm ? String(channel.id) : null, chatId: String(channel.id) });
     } catch (err) {
       log.warn('turn: intentions view failed', { channel: channel.id, error: err });
       return '';
@@ -373,7 +373,7 @@ export function createInputs(ctx: InputsContext): Inputs {
   function intentionRefsFor(): { texts: Array<string>; places: Array<string> } {
     let shown: unknown = [];
     try {
-      shown = intentions?.view({ dmChatId: null }) ?? [];
+      shown = intentions?.view({ dmChatId: null, chatId: null }) ?? [];
     } catch (err) {
       log.warn('turn: intentions view failed', { channel: null, error: err });
     }

@@ -390,7 +390,7 @@
       "deadline": "How long to wait for the errand. Without errand, it waits on the errand this turn hands off.",
       "attend": "A place to listen to. New lines there wake you. due and every are refused with it.",
       "text": "The purpose, up to 600 characters.",
-      "place": "Where it happens.",
+      "place": "Where your turn for it begins. Default the chat you set it in.",
       "every": "day, week, <n>h or <n>d.",
       "standing": "true: with every, it lasts until you cancel it.",
       "expires": "When it lapses, written like due.",
@@ -421,7 +421,7 @@
       "deadline": "How long to wait for the errand.",
       "chain": "Links related intentions.",
       "condition": "What makes it done.",
-      "place": "#handle of where it happens.",
+      "place": "#handle of where your turn for it begins.",
       "people": "@handles or ids, comma-separated.",
       "settle": "Seconds of quiet before waking.",
       "perday": "How many wakes a day at most."

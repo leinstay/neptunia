@@ -793,15 +793,16 @@ export async function runInner({
       if (!intention) throw new CliError(`replay-cli: no intention ${args.intention}`);
       if (!['pending', 'waiting'].includes(intention.status))
         log.warn('replay-cli: the intention is not open, no wake is due', { status: intention.status });
-      const dmChat = intention.provenance?.scope === 'dm';
-      const target = dmChat ? intention.provenance?.placeId : (intention.destination ?? intention.provenance?.placeId);
-      // An intention with no place runs nowhere, as the drain runs it (src/behavior/inner/drain.ts#chatFor).
-      if (target) {
-        const found = await client.channels.fetch(String(target)).catch(() => null);
+      const made = innerReplayWake({ inner: mods, kind: args.inner, intention, now, timezone });
+      // The wake names the place of its turn. An intention with no place runs nowhere, as the drain runs it
+      // (src/behavior/inner/drain.ts#chatFor).
+      const target: unknown = made.wake.placeId;
+      if (typeof target === 'string' && target) {
+        const found = await client.channels.fetch(target).catch(() => null);
         if (!found) throw new CliError("replay-cli: the intention's place is gone; the live drain runs it nowhere");
         chat = chatRef(found);
       }
-      info = innerReplayWake({ inner: mods, kind: args.inner, intention, now, timezone }).info;
+      ({ info } = made);
     }
 
     // The embedder of the turn's recall, on the embedding role's key; an offline run embeds nothing.

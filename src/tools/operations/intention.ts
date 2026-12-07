@@ -228,13 +228,15 @@ const handlers = perEnv((env) => {
 
   /**
    * Where the caller is, for the service's visibility rule: an owner's own command sees every
-   * intention; anyone else (the persona's own call included) a private chat's only in that chat.
+   * intention; anyone else (the persona's own call included) a private chat's only in that chat and in the place it
+   * begins in.
    */
   function whereOf(context: OpContext) {
     const owner = context?.actor !== 'persona' && isOwnerCaller(hot.config, context);
     return {
       all: owner,
       dmChatId: !owner && inPrivate(context) ? env.chatOf(context) : null,
+      chatId: env.chatOf(context),
     };
   }
 
