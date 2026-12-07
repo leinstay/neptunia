@@ -47,6 +47,8 @@ function rig(overrides: Partial<SetupOptions> = {}): Rig {
     dataDir: path.join(base, 'data'),
     node: '/usr/bin/node',
     xdgConfigHome: path.join(base, 'xdg'),
+    // The packages step writes here and never under the machine's own state folders.
+    stateHome: path.join(base, 'state'),
     ...overrides,
   };
   const calls: Array<Array<string>> = [];
@@ -65,6 +67,13 @@ function rig(overrides: Partial<SetupOptions> = {}): Rig {
       events.push(line);
       if (line.includes('daemon-reload') && !options.system)
         for (const name of UNIT_FILES) assert.ok(fs.existsSync(path.join(unitDir, name)), `${name} is written first`);
+      if (command === 'sudo' && args[0] === 'install' && args[1] === '-d')
+        fs.mkdirSync(args.at(-1) ?? '', { recursive: true });
+      if (command === 'python3') {
+        const bin = path.join(args.at(-1) ?? '', 'bin');
+        fs.mkdirSync(bin, { recursive: true });
+        fs.writeFileSync(path.join(bin, 'pip'), '');
+      }
       if (line.startsWith('loginctl show-user')) return Promise.resolve(ok(`Linger=${state.linger ? 'yes' : 'no'}\n`));
       if (line.startsWith('loginctl enable-linger')) {
         state.linger = true;
@@ -249,6 +258,8 @@ test('a rerun after a failure resumes: earlier steps are already done and the co
       ['subharness', 'skipped'],
       ['mechanics', 'skipped'],
       ['units', 'already'],
+      // The packages step ran in the first setup, before the core failed.
+      ['packages', 'already'],
       ['linger', 'already'],
       ['core', 'done'],
     ]
@@ -285,6 +296,7 @@ test('a single step runs alone and leaves the others skipped, with no command an
       ['subharness', 'skipped'],
       ['mechanics', 'skipped'],
       ['units', 'skipped'],
+      ['packages', 'skipped'],
       ['linger', 'skipped'],
       ['core', 'skipped'],
     ]
@@ -302,7 +314,8 @@ test('--system writes every unit through sudo install and never writes the unit 
   const installed = new Map<string, string>();
   const inner: SetupDeps['run'] = (command, args) => deps.run(command, args);
   const run: SetupDeps['run'] = (command, args) => {
-    if (command === 'sudo' && args[0] === 'install') {
+    // `install -d` makes the state folder of the packages step and copies no file.
+    if (command === 'sudo' && args[0] === 'install' && args[1] !== '-d') {
       const [source, target] = [args[args.length - 2] ?? '', args[args.length - 1] ?? ''];
       installed.set(target, fs.readFileSync(source, 'utf8'));
     }

@@ -1,4 +1,4 @@
-// `neptunia setup`: the install of one user, one flow of nine internal steps, like the sections of the setup of Hermes
+// `neptunia setup`: the install of one user, one flow of ten internal steps, like the sections of the setup of Hermes
 // (hermes_cli/setup.py) with a summary at the end (hermes_cli/setup_summary.py). The steps are no public commands, and
 // `parseSetupArgs` refuses their names. Every step checks
 // first whether its work is done (`already`), so a rerun after a failure resumes where it stopped. A step that fails
@@ -17,6 +17,8 @@
 //   units            the unit files of deploy/, rendered (src/setup/units.ts) and rewritten when they differ, and the
 //                    client of the command line with its token (src/setup/clients.ts), which needs no core
 //                    socket
+//   packages         the state folder of the errand agent `code` with its `.npmrc` and its Python environment
+//                    (src/setup/packages.ts)
 //   linger           `loginctl enable-linger` for the user, so the user units run without a login (user units only)
 //   core             `enable --now neptunia-core.service`, the one unit setup starts
 //
@@ -36,6 +38,7 @@ import { servicesStep } from './services.ts';
 import { installUnits, removeRetiredUnits, systemctlOf, unitDirOf, whyFailed } from './install.ts';
 import type { RunResult, UnitTarget } from './install.ts';
 import { mechanicsStep } from './mechanics.ts';
+import { packagesStep } from './packages.ts';
 import { subharnessStep } from './subharness.ts';
 import type { InstallRun } from '../subharness/install.ts';
 import { UNIT_FILES } from './units.ts';
@@ -51,6 +54,7 @@ export const SETUP_STEPS = [
   'subharness',
   'mechanics',
   'units',
+  'packages',
   'linger',
   'core',
 ] as const;
@@ -259,6 +263,8 @@ async function stepOutcome(step: SetupStep, options: SetupOptions, deps: SetupDe
       return deps.ask === undefined ? NOT_AT_TERMINAL : mechanicsStep(options, { ask: deps.ask });
     case 'units':
       return unitsStep(options, deps);
+    case 'packages':
+      return packagesStep(options, (command, args, given) => deps.run(command, args, given));
     case 'linger':
       return lingerStep(options, deps);
     case 'core':

@@ -17,6 +17,7 @@ Interactive setup uses a keyboard selector for `on` or `off` and `yes` or `no` q
 | `subharness` | Install the chosen agent backends and run their logins |
 | `mechanics` | Switch the heartbeat, the diary and the humanizer, and choose the route of `director` |
 | `units` | Make the client `cli` with its token, then render the service files. The server unit hides the clients' tokens and the interfaces' `credentials.json` from its agent, for the clients and interfaces that exist at that moment |
+| `packages` | Make the state folder of the errand agent `code` with an `.npmrc` that keeps npm's cache there and a Python environment of its own |
 | `linger` | Let user services continue without an interactive login |
 | `core` | Enable and start the core service |
 
