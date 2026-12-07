@@ -423,6 +423,46 @@ test("skill call: the persona's message.create and message.edit text goes out li
   assert.equal(editedLlm.calls.length, 2, 'the edit came back to the persona in one step');
 });
 
+test('skill call: an addressed turn that said nothing gets one last request after the quiet call of the shown step, and that request cannot call', async () => {
+  // Bug: the persona makes two quiet calls in two answers with no words, the second ends the turn, and the person who
+  // asked for the change hears nothing.
+  const run = await callTurn({
+    answers: [
+      toolAnswer('', [call('message.edit', { message: '#1', text: 'διορθωμένη' })]),
+      toolAnswer('', [call('message.edit', { message: '#1', text: 'ξανά διορθωμένη' })]),
+      '<msg>έγινε, διόρθωσα</msg>',
+      '<msg>δεν θα ζητηθεί</msg>',
+    ],
+    allowed: ['message.edit'],
+  });
+  const { calls, options } = run.llm;
+  assert.equal(calls.length, 3, 'the second quiet call came back in one last request');
+  assert.deepEqual(
+    (run.sends as Array<{ text: string }>).map((send) => send.text),
+    ['έγινε, διόρθωσα']
+  );
+  assert.deepEqual(
+    (options as Array<{ toolChoice: string }>).map((option) => option.toolChoice),
+    ['auto', 'auto', 'none'],
+    'the last request cannot call'
+  );
+});
+
+test('skill call: a post the persona made by a call into the chat they answer counts as their word, and the turn ends with it', async () => {
+  // Bug: a message the person already reads in their chat is followed by a request for a last word, and the persona
+  // adds a line nobody needed.
+  const run = await callTurn({
+    answers: [
+      toolAnswer('', [call('message.edit', { message: '#1', text: 'διορθωμένη' })]),
+      toolAnswer('', [call('message.create', { text: 'έγινε' })]),
+      '<msg>δεν θα ζητηθεί</msg>',
+    ],
+    allowed: ['message.edit', 'message.create'],
+  });
+  const { calls } = run.llm;
+  assert.equal(calls.length, 2, 'no last request follows the post');
+});
+
 // A quiet call's outcome is shown to the persona in one step when the turn answers someone. Without that step, an
 // edit made on request ends the turn with Discord showing the persona typing and nothing said.
 test('skill call: a quiet success in an addressed turn is shown to the persona in one step; a turn nobody asked for ends with it', async () => {
@@ -448,10 +488,11 @@ test('skill call: a quiet success in an addressed turn is shown to the persona i
   const { calls: silentCalls } = silent.llm;
   assert.equal(silentCalls.length, 2);
   assert.deepEqual(silent.sends, [], 'the persona may stay silent after seeing it');
-  // One step: a quiet call the persona makes in the shown step ends the turn with it.
+  // One step: a quiet call the persona makes in the shown step ends the turn with it, once they have spoken. The
+  // first answer speaks here, because a turn that said nothing gets a last request, as the next test says.
   const twice = await callTurn({
     answers: [
-      toolAnswer('', [call('message.edit', { message: '#1', text: 'διορθωμένη' })]),
+      toolAnswer('<msg>μισό λεπτό</msg>', [call('message.edit', { message: '#1', text: 'διορθωμένη' })]),
       toolAnswer('', [call('message.edit', { message: '#1', text: 'ξανά διορθωμένη' })]),
       '<msg>δεν θα ζητηθεί</msg>',
     ],
@@ -459,6 +500,10 @@ test('skill call: a quiet success in an addressed turn is shown to the persona i
   });
   const { calls: twiceCalls } = twice.llm;
   assert.equal(twiceCalls.length, 2, 'the quiet call of the shown step is not shown again');
+  assert.deepEqual(
+    (twice.sends as Array<{ text: string }>).map((send) => send.text),
+    ['μισό λεπτό']
+  );
   const task = {
     id: 'tabc',
     agent: 'scout',

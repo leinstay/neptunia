@@ -445,7 +445,8 @@ export function createToolRound(ctx: ToolRoundContext): ToolRound {
    * when its terminal call went through, a diary post's is held). A heartbeat's final answer makes every intention change
    * it holds. The same goes for a request the time
    * budget (`timeBudgetMs`, from the first call) or the room of the request (the tokens: the results are cut to fit,
-   * 400 characters each at least) made the last. When the steps end with no final answer (the next request does not
+   * 400 characters each at least) made the last, and for the request after a quiet call that left nothing to read in
+   * a turn that answers someone and has said nothing in their chat. When the steps end with no final answer (the next request does not
    * fit even cut, or it throws), a turn that answers someone and delivered nothing makes one rescue request: the first
    * messages and `labels.task.step.rescue`, with the tool choice `none`, read as a final answer. A heartbeat's intention
    * change that went through is read back in the next request, so the turn ends on an answer with no call. Logs `skills: loop` (`steps`, `calls`, `ms`).
@@ -498,8 +499,10 @@ export function createToolRound(ctx: ToolRoundContext): ToolRound {
     // Someone waits for this turn (askedFor), and it is no inner, diary or errand result turn (that one quotes
     // the message that asked for the errand, and nobody waits for it): only a waiting user needs the answer.
     const answersSomeone = askedFor(trigger, triggerKind) && triggerKind !== 'errand' && !inner && !diary;
-    // Once a turn: a quiet call the persona makes in the shown step ends the turn with it.
+    // Once a turn: a quiet call the persona makes in the shown step ends the turn with it, unless they said nothing yet.
     let quietShown = false;
+    // The persona's speech went out in this turn.
+    let spoke = false;
     const quietSkill = (skill: string): boolean => ['effect', 'job'].includes(definitionOf(skill)?.result ?? '');
     const settings = loopSettings(hot.config, { inner, diary });
     // A heartbeat or a diary turn waits for the errand it starts, for as long as its time budget lasts, and keeps a
@@ -790,7 +793,10 @@ export function createToolRound(ctx: ToolRoundContext): ToolRound {
         deliveries.push(...posted.deliveries);
         if (posted.acted) {
           acts.push(posted.acted);
-          if (posted.acted.delivered === true) delivered = true;
+          if (posted.acted.delivered === true) {
+            delivered = true;
+            spoke = true;
+          }
         }
       } else if (heldItems > 0) {
         draft.held = { step: step + 1, items: heldItems };
@@ -824,7 +830,7 @@ export function createToolRound(ctx: ToolRoundContext): ToolRound {
       if (seen) quietShown = true;
       // Text outside every tag is something left to read too: the persona is told it was not posted.
       // A heartbeat's intention change that went through is read back, so the persona may make another.
-      const fresh =
+      const toRead =
         bare ||
         (records.length > 0 &&
           (verdict.fresh ||
@@ -834,6 +840,16 @@ export function createToolRound(ctx: ToolRoundContext): ToolRound {
                 (typeof result.note === 'string' && result.note !== '') ||
                 (result.status === 'ok' && wakeGoesOn(wakeKind, result.skill))
             )));
+      // A turn that answers someone and has said nothing gets the last word after a quiet call that left nothing to
+      // read: one final request, which cannot call, where they answer or stay silent. A message a call of theirs
+      // posted into this chat is their word as much as their speech.
+      const lastWord =
+        !toRead &&
+        answersSomeone &&
+        !spoke &&
+        !draft.deliveredIn?.has(String(channel.id)) &&
+        results.some((result) => result.status === 'ok' && quietSkill(result.skill));
+      const fresh = toRead || lastWord;
       const labels = hot.prompts?.labels ?? {};
       // The room the calls left: the time they took counts.
       const left = roomLeft({
@@ -915,8 +931,16 @@ export function createToolRound(ctx: ToolRoundContext): ToolRound {
             long: longOf(last),
           }),
         });
-      let last: boolean = next === 'final';
-      let reason: string | null = last ? (step >= settings.maxSteps - 1 ? LOOP_WHY.steps : LOOP_WHY.time) : null;
+      // The last word is a final request whatever room is left.
+      let last: boolean = next === 'final' || lastWord;
+      let reason: string | null =
+        next === 'final'
+          ? step >= settings.maxSteps - 1
+            ? LOOP_WHY.steps
+            : LOOP_WHY.time
+          : last
+            ? LOOP_WHY.lastWord
+            : null;
       let sent: Array<object> | null = build(last, resultTexts);
       // The request must fit under the cap with its tools. The results of earlier steps give way first, oldest first,
       // and the request stays what it was. When nothing older is left, this step's results are cut to fit and the
