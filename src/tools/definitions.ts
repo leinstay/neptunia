@@ -202,6 +202,7 @@ export function intentArgs(action: string): ToArgs {
       'id',
       'due',
       'every',
+      'standing',
       'expires',
       'errand',
       'deadline',

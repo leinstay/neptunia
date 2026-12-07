@@ -27,7 +27,7 @@ import { wrongly, present } from '../../fixtures/loose-types.ts';
 import type { RunOutcome, RunRequest } from '../../../src/errands/types.ts';
 import type { IntentionService, Intention } from '../../../src/intentions/types.ts';
 import { OWNER_PERSON, ownedBy } from '../../fixtures/owner-accounts.ts';
-import { createIntention, wakeTimeOf, HEARTBEAT_ORIGIN } from '../../../src/intentions/model.ts';
+import { createIntention, wakeTimeOf, HEARTBEAT_ORIGIN, STANDING_EXPIRES_AT } from '../../../src/intentions/model.ts';
 
 import {
   hotWith,
@@ -954,6 +954,18 @@ test('intention.set outside a heartbeat carries no origin and no heartbeat cap',
   });
   assert.equal(run.list().length, 4);
   assert.equal(present(run.list().find((r) => r.purpose === 'one')).origin, undefined);
+});
+
+test("the persona's intention.set with standing true and a recurrence makes a task that lasts until it is cancelled", async () => {
+  // Bug: the call's `standing` is text and never reaches the record, so the task expires with the recurring limit.
+  const run = await liveTurn({
+    wake: DUE_WAKE,
+    answers: [SET('every evening', { due: '1h', every: 'day', standing: 'true' }), '<skip/>'],
+  });
+  assert.deepEqual(
+    run.list().map((r) => [r.purpose, r.standing, r.expiresAt]),
+    [['every evening', true, STANDING_EXPIRES_AT]]
+  );
 });
 
 test('heartbeat caps: at maxOpen intention.set is refused heartbeat-cap and the result names the open ones; closing one frees the room', async () => {
