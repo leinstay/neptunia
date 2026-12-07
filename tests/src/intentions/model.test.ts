@@ -29,6 +29,7 @@ import {
   intentionSettings,
   isIntentionId,
   newIntentionId,
+  ownTurnPlaceOf,
   parseWhen,
   reconcileWait,
   transition,
@@ -194,6 +195,16 @@ test('expireAt and dueList: the clock expires an open record; due and overdue ar
       ['i1', 'due'],
     ]
   );
+});
+
+test('ownTurnPlaceOf: an intention set in a private chat with a place begins in that place', () => {
+  // Bug: a private chat overrides the place the persona named, so the turn begins in the private chat.
+  const record = mine({
+    dueAt: T0 + HOUR,
+    destination: 'c9',
+    provenance: { kind: 'self', scope: 'dm', placeId: 'd2' },
+  });
+  assert.deepEqual(ownTurnPlaceOf(record), { placeId: 'c9', dmChat: false });
 });
 
 test('parseWhen and intentionSettings: relative and ISO times; missing settings fall back to the defaults', () => {

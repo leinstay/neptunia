@@ -395,6 +395,42 @@ test("private chats: the persona's intention in a DM is the DM's own -- never in
   });
 });
 
+test("private chats: the persona's intention set in a DM with a place is seen and moved in that place and in no other channel", async () => {
+  // Bug: the turn that begins in the named place wakes for an intention it may not see, so it lists nothing and cannot
+  // close it.
+  const { env, intentions } = makeEnv();
+  await withCapturedLogs(async () => {
+    const set = intentions.set({
+      purpose: 'ρώτα την για τις εξετάσεις',
+      placeId: 'dm1',
+      scope: 'dm',
+      participants: [OWNER],
+      destination: 'c1',
+    });
+    const { id } = present(wrongly<{ intention?: Intention }>(set).intention);
+    assert.deepEqual(
+      intentions.view({ chatId: 'c1' }).map((r) => r.id),
+      [id],
+      'the place it begins in'
+    );
+    assert.deepEqual(
+      intentions.view({ chatId: 'c2' }).map((r) => r.id),
+      [],
+      'another channel'
+    );
+    assert.deepEqual(
+      intentions.view({ dmChatId: 'dm2', chatId: 'dm2' }).map((r) => r.id),
+      [],
+      'another private chat'
+    );
+    assert.equal((await runOp('intention.update', { id, due: '2h' }, personaCall(env, 'T2'))).status, 'ok');
+    assert.equal(
+      (await runOp('intention.update', { id, due: '3h' }, personaCall(env, 'T3', { placeId: 'c2' }))).code,
+      'not-found'
+    );
+  });
+});
+
 test("with context.memory.openPrivate on, the persona's intention in a DM is seen and moved from a server channel and keeps its DM", async () => {
   // Bug: the switch opens the persona's memory but a private chat's intention stays hidden, or opening it moves where it lands.
   const { env, hot, intentions } = makeEnv();

@@ -89,8 +89,9 @@ test('intentionsBlockText: an intention with a due time the turn is not due for 
   );
 });
 
-test('intentionsBlockText: a private chat intention names that chat as the place of its own turn, its destination apart', () => {
-  // Bug: the own turn's place is read from the destination, while the wake of a private chat's intention runs in that chat.
+test('intentionsBlockText: a private chat intention with a place names that place as the place of its own turn', () => {
+  // Bug: the line names the private chat while the wake runs in the place the persona named, so the line and the wake
+  // disagree. The expectation follows the wake's rule: a named place is where the turn begins, whatever chat set it.
   const record = own('i1', {
     dueAt: T0 + HOUR,
     destination: 'c9',
@@ -98,7 +99,7 @@ test('intentionsBlockText: a private chat intention names that chat as the place
   });
   assert.equal(
     intentionsBlockText([record], OWN_TURN, { channelNameOf: namesOf }),
-    `H\ni1|P|σκοπός i1 · due ${at(T0 + HOUR)} · own turn in #ιδιωτικό · to #γενικά`
+    `H\ni1|P|σκοπός i1 · due ${at(T0 + HOUR)} · own turn in #γενικά`
   );
 });
 

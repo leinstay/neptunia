@@ -207,13 +207,14 @@ export type UpdatePatch = {
   deadline?: number | null;
   turnId?: string | null;
   by?: string;
-  /** Where the caller is: a private chat's own intentions only there, or every one with `all`. */
+  /** Where the caller is: a private chat's own intentions only there and where they begin, or every one with `all`. */
   dmChatId?: string | null;
+  chatId?: string | null;
   all?: boolean;
 };
 
-/** Who may see a record: where the caller is. */
-export type Where = { dmChatId?: string | null; all?: boolean };
+/** Who may see a record: where the caller is, `dmChatId` when that is a private chat and `chatId` whatever chat it is. */
+export type Where = { dmChatId?: string | null; chatId?: string | null; all?: boolean };
 
 /** The counts of a reconciliation. */
 export type ReconcileCounts = { arrived: number; missing: number; deadline: number; expired: number };
@@ -224,7 +225,7 @@ export type IntentionService = {
   update: (id: unknown, patch?: UpdatePatch) => Moved;
   cancel: (id: unknown, options?: { by?: string } & Where) => Moved;
   list: (options?: { closed?: boolean } & Where) => Array<Intention>;
-  view: (options?: { dmChatId?: string | null }) => Array<Intention>;
+  view: (options?: Omit<Where, 'all'>) => Array<Intention>;
   linkTurnErrand: (link: { turnId: unknown; errandId: unknown }) => number;
   onErrandFinished: (errand: ErrandRecord) => number;
   reconcile: () => ReconcileCounts;

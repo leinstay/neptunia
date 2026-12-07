@@ -119,15 +119,21 @@ const closedCode = (record: Intention): string => (isFiniteNumber(record.sleptAt
 
 /**
  * Whether `record` may be seen and moved where the caller is: a private chat's intention only in
- * that chat (`dmChatId`), any with `all` (the owner's command, the engine) or with
- * `context.memory.openPrivate` in `config`. Where an intention lands is its own and none of this.
+ * that chat (`dmChatId`) and in the place the persona named for it (`chatId`), where its turn begins,
+ * any with `all` (the owner's command, the engine) or with `context.memory.openPrivate` in `config`.
+ * Where an intention lands is its own and none of this.
  */
-function visibleTo(record: Intention, { dmChatId = null, all = false }: Where, config: unknown): boolean {
+function visibleTo(
+  record: Intention,
+  { dmChatId = null, chatId = null, all = false }: Where,
+  config: unknown
+): boolean {
   return (
     all ||
     opensPrivate(config) ||
     record?.provenance?.scope !== 'dm' ||
-    (dmChatId !== null && dmChatId !== undefined && record.provenance?.placeId === String(dmChatId))
+    (dmChatId !== null && dmChatId !== undefined && record.provenance?.placeId === String(dmChatId)) ||
+    (chatId !== null && chatId !== undefined && record.destination === String(chatId))
   );
 }
 
@@ -435,13 +441,13 @@ export function createIntentionService({
 
   /**
    * Intention `id` cancelled (a candidate rejected): `{ ok, intention }` or `{ ok: false, code }`.
-   * `dmChatId` / `all`: where the caller is, as in `update`.
+   * `dmChatId` / `chatId` / `all`: where the caller is, as in `update`.
    */
-  function cancel(id: unknown, { by = 'persona', dmChatId = null, all = false }: { by?: string } & Where = {}): Moved {
+  function cancel(id: unknown, { by = 'persona', ...where }: { by?: string } & Where = {}): Moved {
     const store = storeOf();
     if (!store) return { ok: false, code: CODE.PLACE_REQUIRED };
     const current = store.get(id);
-    if (current && !visibleTo(current, { dmChatId, all }, hot.config)) return { ok: false, code: CODE.NOT_FOUND };
+    if (current && !visibleTo(current, where, hot.config)) return { ok: false, code: CODE.NOT_FOUND };
     if (current && isFiniteNumber(current.sleptAt)) return { ok: false, code: CODE.SLEPT };
     const result = store.update(id, (record) => transition(record, 'cancelled', { now: now(), by, code: 'cancelled' }));
     if (result.ok) log.info('intentions: cancelled', { id: idText(id), by });
@@ -472,14 +478,14 @@ export function createIntentionService({
 
   /**
    * The place's intentions, the expired ones swept first: open ones only unless `closed`, each
-   * visible to the chat (`dmChatId`: a private chat's own only there), or every
+   * visible to the chat (`dmChatId`, `chatId`: a private chat's own only there and where it begins), or every
    * one with `all` (the owner's list).
    */
-  function list({ closed = false, dmChatId = null, all = false }: { closed?: boolean } & Where = {}): Array<Intention> {
+  function list({ closed = false, ...where }: { closed?: boolean } & Where = {}): Array<Intention> {
     const store = storeOf();
     if (!store) return [];
     sweepExpired(store);
-    return store.list().filter((r) => (closed || isOpen(r.status)) && visibleTo(r, { dmChatId, all }, hot.config));
+    return store.list().filter((r) => (closed || isOpen(r.status)) && visibleTo(r, where, hot.config));
   }
 
   /**
@@ -487,8 +493,8 @@ export function createIntentionService({
    * `waiting`, by due time then age). Empty with
    * `features.intentions` off.
    */
-  function view({ dmChatId = null }: { dmChatId?: string | null } = {}): Array<Intention> {
-    const open = list({ dmChatId });
+  function view({ dmChatId = null, chatId = null }: Omit<Where, 'all'> = {}): Array<Intention> {
+    const open = list({ dmChatId, chatId });
     const active = open.filter((record) => record.status === 'pending').sort(byDue);
     const waiting = open.filter((record) => record.status === 'waiting').sort(byDue);
     return [...active, ...waiting];

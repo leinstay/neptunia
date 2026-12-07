@@ -975,16 +975,17 @@ export function reconcileWait(
 }
 
 /**
- * The place where the wake of an intention runs its turn (src/behavior/inner/queue.ts#wakeOfDue): a private chat's
- * intention in that chat, any other in its destination, else in the chat it was set in; `placeId` null: nowhere.
+ * The place where the wake of an intention runs its turn (src/behavior/inner/queue.ts#wakeOfDue): its destination, the
+ * place the persona named, else the chat it was set in; `placeId` null: nowhere. `dmChat`: that place is the private
+ * chat the intention was set in.
  */
 export function ownTurnPlaceOf(intention: {
   provenance?: { scope?: unknown; placeId?: string } | null;
   destination?: string | null;
 }): { placeId: string | null; dmChat: boolean } {
   const asked = intention.provenance?.placeId ?? null;
-  const dmChat = intention.provenance?.scope === 'dm';
-  const placeId = dmChat ? asked : (intention.destination ?? asked);
+  const placeId = intention.destination ?? asked;
+  const dmChat = intention.provenance?.scope === 'dm' && placeId === asked;
   return { placeId: placeId || null, dmChat };
 }
 
