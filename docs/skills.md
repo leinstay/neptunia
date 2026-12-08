@@ -74,7 +74,7 @@ A skill the persona can use is an entry of their tools array. `buildTools` in [t
 
 The array is the same for a reply, the command line and every wake, so all of them share one cached prefix. A wake checks each call by name against its own set when the call is made, and a skill is checked like any tool. A heartbeat answers a skill's call with `heartbeat-only` and reads nothing. `wakeRefusalCode` in [the wake rules](../src/tools/wake-tools.ts) decides it.
 
-A call of a skill's entry returns the skill's whole text and is recorded in the journal as a read of `skill.read`. The turn keeps the first read in `draft.procedures` with the version its array offered, and a second call of the same skill in the turn answers the same text without reading the skill again (`src/turn/skill-calls.ts`). `skill.run` executes a script the skill declares, and `skill.disable` is the persona's own switch.
+A call of a skill's entry returns the skill's whole text and is recorded in the journal as a read of `skill.read`. The turn keeps the first read in `draft.procedures` with the version its array offered, and a second call of the same skill in the turn answers the same text without reading the skill again (`src/turn/skill-calls.ts`). `skill.run` executes a script the skill declares, and `skill.disable` is the persona's own switch. What the script answered is something the persona reads: every kind of turn makes one more request with it, and the speech of the answer that held the call is held ([core](core.md#a-turn)).
 
 The loader refuses a skill whose name is the name of a tool, dotted or as the tools array writes it, with the problem `tool-name`. The core logs `skills: refused at load` once per folder with the skill and the code.
 

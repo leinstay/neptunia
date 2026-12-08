@@ -245,12 +245,17 @@ type Row = {
   refs?: Readonly<Record<string, RefKind>>;
   body?: string | null;
   effects: EffectClass;
+  /** Said by a tool that changes something and answers with what the persona called it for, so they read it. */
+  result?: 'data';
   traits?: ReadonlyArray<Trait>;
   toArgs: ToArgs;
 };
 
 /** One entry: the table row with the fields every row shares worked out from `effects` and the name. */
-function def(name: string, { params, refs = NO_REFS, body = null, effects, traits = [], toArgs }: Row): Definition {
+function def(
+  name: string,
+  { params, refs = NO_REFS, body = null, effects, result, traits = [], toArgs }: Row
+): Definition {
   return {
     name,
     api: name.replaceAll('.', '_'),
@@ -260,7 +265,7 @@ function def(name: string, { params, refs = NO_REFS, body = null, effects, trait
     body,
     effects,
     costClass: effects === 'paid' ? 'paid' : 'free',
-    result: JOBS.includes(name) ? 'job' : effects === 'read' ? 'data' : 'effect',
+    result: result ?? (JOBS.includes(name) ? 'job' : effects === 'read' ? 'data' : 'effect'),
     traits,
     toArgs,
   };
@@ -589,6 +594,7 @@ const ENTRIES: Array<Definition> = [
     traits: ['self'],
     params: obj({ name: str(60), script: str(60), args: str(8000) }, ['name', 'script']),
     effects: 'write',
+    result: 'data',
     toArgs: (a) => ({ name: val(a, 'name'), script: val(a, 'script'), args: opt(a, 'args') }),
   }),
   def('skill.disable', {

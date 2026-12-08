@@ -463,6 +463,36 @@ test('skill call: a post the persona made by a call into the chat they answer co
   assert.equal(calls.length, 2, 'no last request follows the post');
 });
 
+test("skill call: what a skill's script answered comes back to the persona in one more request, in a turn nobody asked for too", async () => {
+  // Bug: the turn of a due intention ends with the run, and the persona never reads what the script answered.
+  const run = await callTurn({
+    answers: [toolAnswer('', [call('skill.run', { name: 'ζάρι', script: 'roll.cjs' })]), '<msg>έξι</msg>'],
+    allowed: ['skill.run'],
+    turnExtra: {
+      mode: 'interject',
+      trigger: null,
+      triggerKind: 'errand',
+      taskResult: {
+        id: 'tabc',
+        agent: 'scout',
+        state: 'done',
+        goal: 'roll',
+        requester: { accountId: null, kind: 'persona' },
+        origin: { placeId: 'c1', messageId: null },
+        result: { text: 'done', files: [] },
+      },
+    },
+    // The script is outside the turn: its run is answered here.
+    runnerExtra: { runOwnOp: () => ({ status: 'ok', code: 'ok', summary: 'rolled 6', data: { text: 'rolled 6' } }) },
+  });
+  const { calls } = run.llm;
+  assert.equal(calls.length, 2, 'the run came back in one more request');
+  assert.deepEqual(
+    (run.sends as Array<{ text: string }>).map((send) => send.text),
+    ['έξι']
+  );
+});
+
 // A quiet call's outcome is shown to the persona in one step when the turn answers someone. Without that step, an
 // edit made on request ends the turn with Discord showing the persona typing and nothing said.
 test('skill call: a quiet success in an addressed turn is shown to the persona in one step; a turn nobody asked for ends with it', async () => {

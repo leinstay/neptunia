@@ -227,12 +227,14 @@ test('intentArgs hands the operation the standing of a call', () => {
   });
 });
 
-test('the result of a skill: job for the background one, data for a read, effect for the rest', () => {
+test("the result of a skill: job for the background one, data for a read and for a skill's script, effect for the rest", () => {
   for (const definition of SKILL_DEFINITIONS) {
     // The three errand tools are the background jobs.
+    // Changed: skill.run was an effect here, by its effect class. Its script's output is what the persona called it
+    // for, and the turn of a due intention ended with the call and left it unread.
     const expected = ['errand.server', 'errand.scout', 'errand.code'].includes(definition.name)
       ? 'job'
-      : definition.effects === 'read'
+      : definition.effects === 'read' || definition.name === 'skill.run'
         ? 'data'
         : 'effect';
     assert.equal(definition.result, expected, definition.name);

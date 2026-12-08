@@ -1761,7 +1761,7 @@
    "effect": "write",
    "costClass": "free",
    "feature": null,
-   "result": "effect",
+   "result": "data",
    "grantedByDefault": false,
    "carriedOver": false,
    "grantableToPersona": true,
