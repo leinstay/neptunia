@@ -30,7 +30,7 @@
 
 import { formatClock, formatDate } from '../../format.ts';
 import { oneLine } from '../../memory/clamp.ts';
-import { HEARTBEAT_ORIGIN, isIntentionId, parseEvery, parseWhen } from '../../intentions/model.ts';
+import { HEARTBEAT_ORIGIN, STANDING_EXPIRES_AT, isIntentionId, parseEvery, parseWhen } from '../../intentions/model.ts';
 import { isMirrorPlace } from '../../memory/db/mirrors.ts';
 import { isOwnerCaller } from './grants.ts';
 import { defineOp, perEnv, invalid, denied } from './registry.ts';
@@ -178,7 +178,7 @@ const handlers = perEnv((env) => {
     // A pending intention with no wake for the persona: said at once, so a due left in the purpose text is caught in the turn.
     else if (record.status === 'pending' && !record.every?.period && !record.attend?.place) parts.push('no due');
     if (record.every?.period) parts.push(`every ${record.every.period}`);
-    const { attend } = record as Intention;
+    const { attend, expiresAt } = record as Intention;
     if (attend?.place) {
       parts.push(`attend ${attend.place}`);
       if (attend.people.length > 0) parts.push(`people ${attend.people.join(',')}`);
@@ -189,7 +189,8 @@ const handlers = perEnv((env) => {
     else if (record.outcome?.errandId) parts.push(`errand ${record.outcome.errandId} ${record.outcome.state}`);
     else if (record.note) parts.push(record.note);
     if (record.waitRequested) parts.push('wait asked');
-    parts.push(`expires ${stamp(record.expiresAt)}`);
+    // A standing task lasts until it is cancelled: the far end of the calendar is no date to show.
+    parts.push(expiresAt === STANDING_EXPIRES_AT ? 'standing' : `expires ${stamp(expiresAt)}`);
     return `${parts.join(', ')}: ${oneLine(record.purpose)}`;
   }
 

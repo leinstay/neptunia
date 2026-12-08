@@ -693,6 +693,25 @@ describe('intentions of a service', () => {
 });
 
 describe('intentions of a service', () => {
+  test('intention.set with standing true answers a line that says standing and names no expiry, and intention.list prints the same', async () => {
+    // Bug: the line ends with the far end of the calendar as a date with no year, and the persona reads a task that
+    // lasts until it is cancelled as one that lapses in a few weeks.
+    const { env } = intentionsServiceMakeEnv();
+    await withCapturedLogs(async () => {
+      const set = await intentionsServiceRunOp(
+        'intention.set',
+        { text: 'κάθε βράδυ', due: '1h', every: 'day', standing: 'true' },
+        intentionsServicePersona(env, 'T1')
+      );
+      assert.equal(set.status, 'ok', set.summary);
+      const listed = (await intentionsServiceRunOp('intention.list', {}, owner(env))).summary;
+      for (const line of [set.summary, listed]) {
+        assert.match(line, /every day, standing: κάθε βράδυ/);
+        assert.doesNotMatch(line, /expires/);
+      }
+    });
+  });
+
   let stopOwners: Array<() => void> = [];
   before(() => {
     useIface('fake');
