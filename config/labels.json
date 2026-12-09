@@ -598,7 +598,7 @@
         "intention_due": "Intention {id} is due: {purpose}. This is your earlier decision, not a fresh request: check that it still holds before you act.",
         "errand_deadline": "The wait for errand {errand} ran out (intention {id}: {purpose})",
         "attend": "#{place} has {lines} new lines since your last look there ({since}), by {people} (intention {id}: {purpose}). Joining is your choice.",
-        "feedback": "Your previous turn: not everything went through.",
+        "feedback": "You are awake to read what came of your previous turn.",
         "heartbeat": "Your heartbeat: nothing outside called you."
       },
       "delayed": "Due {minutes} min ago; the provider call failed ({code}).",
@@ -608,7 +608,7 @@
         "callFailed": "Your {skill} call ended {status} ({code}). {text}",
         "callFailedSend": "Your {skill} call in {place} ended {status}: {why}. It said: \"{said}\"{reply}",
         "callFailedReply": ", in reply to {target}",
-        "doneWithoutDelivery": "You marked intention {id} done ({purpose}), but no post, picture or errand went through that turn",
+        "doneWithoutDelivery": "You marked intention {id} done ({purpose}), and that turn sent no post, picture or errand. If you meant to send one, send it now. If there was nothing to send, it is settled and needs nothing more from you.",
         "loopCut": "Your loop hit its {cut} bound after {steps} steps and dropped {dropped} calls",
         "wakeDropped": "Your {kind} wake for intention {id} ({purpose}) did not run: {code}, {why}",
         "wakeDroppedKind": "Your {kind} wake did not run: {code}, {why}",
