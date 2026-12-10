@@ -84,11 +84,13 @@ function makeEnv({
   configured = true,
   labels = {},
   agentPaths = undefined as { env: Record<string, string> } | undefined,
+  timezone = 'UTC',
+  storeNow = Date.now,
 } = {}) {
   const rootDir = tempDir('nep-ops-task-');
   const hot = {
     config: {
-      bot: { ownerPerson: OWNER_PERSON, access: {} },
+      bot: { ownerPerson: OWNER_PERSON, access: {}, timezone },
       features: {},
       errands: { maxOpen: 3, ...errandSettings },
       models: { agents: { via: { scout: 'claude', server: 'claude', code: 'claude' } } },
@@ -109,6 +111,7 @@ function makeEnv({
     dataDir: path.join(rootDir, 'data'),
     config: () => hot.config,
     agentPaths,
+    now: storeNow,
   } as unknown as Parameters<typeof createErrandStores>[0]);
   const errands = createErrandService({
     client,
@@ -359,9 +362,10 @@ test('errand.list: a finished task whose files the runner deleted says files-exp
   });
 });
 
-test('errand.list lists each errand on one line without its goal', async () => {
-  // Catches: a goal of many lines that fills the listing.
-  const { env } = makeEnv();
+test('errand.list lists each errand on one line with the time it was filed in bot.timezone and without its goal', async () => {
+  // Catches: a goal of many lines that fills the listing, a listing that does not say which errand is the latest,
+  // and a time printed in UTC beside a prompt that shows the clock of bot.timezone.
+  const { env } = makeEnv({ timezone: 'Asia/Tokyo', storeNow: () => Date.UTC(2026, 0, 5, 9, 7) });
   await withCapturedLogs(async () => {
     const filed = await runOp(
       'errand.scout',
@@ -369,14 +373,15 @@ test('errand.list lists each errand on one line without its goal', async () => {
       ctx(env, MEMBER) as unknown as Parameters<typeof runOp>[2]
     );
     const { id } = (filed.data as { task: { id: string } }).task;
+    const line = new RegExp(`^${id} scout queued 2026-01-05 18:07 \\d+m$`);
     const listed = await runOp(
       'errand.list',
       { limit: 10 },
       ctx(env, MEMBER) as unknown as Parameters<typeof runOp>[2]
     );
-    assert.match(listed.summary, new RegExp(`^${id} scout queued \\d+m$`));
+    assert.match(listed.summary, line);
     const open = await runOp('errand.list', {}, ctx(env, MEMBER) as unknown as Parameters<typeof runOp>[2]);
-    assert.match(open.summary, new RegExp(`^${id} scout queued \\d+m$`));
+    assert.match(open.summary, line);
   });
 });
 
@@ -393,7 +398,7 @@ test('errand.list with an id shows the goal, the folder of the errand and its wh
     const shown = (
       await runOp('errand.list', { id }, ctx(env, MEMBER) as unknown as Parameters<typeof runOp>[2])
     ).summary.split('\n');
-    assert.match(shown[0], new RegExp(`^${id} scout done \\d+m$`));
+    assert.match(shown[0], new RegExp(`^${id} scout done \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d \\d+m$`));
     assert.deepEqual(shown.slice(1, 4), ['goal: find the', 'changelog', `folder: ${path.join(out, id)}`]);
     assert.deepEqual(shown.slice(-4), ['answer:', 'It is at v3.2.', '', 'See the release page.']);
     assert.equal(stores.get()?.get(id)?.readAt, null);
