@@ -359,6 +359,60 @@ test('errand.list: a finished task whose files the runner deleted says files-exp
   });
 });
 
+test('errand.list lists each errand on one line without its goal', async () => {
+  // Catches: a goal of many lines that fills the listing.
+  const { env } = makeEnv();
+  await withCapturedLogs(async () => {
+    const filed = await runOp(
+      'errand.scout',
+      { goal: 'find the changelog' },
+      ctx(env, MEMBER) as unknown as Parameters<typeof runOp>[2]
+    );
+    const { id } = (filed.data as { task: { id: string } }).task;
+    const listed = await runOp(
+      'errand.list',
+      { limit: 10 },
+      ctx(env, MEMBER) as unknown as Parameters<typeof runOp>[2]
+    );
+    assert.match(listed.summary, new RegExp(`^${id} scout queued \\d+m$`));
+    const open = await runOp('errand.list', {}, ctx(env, MEMBER) as unknown as Parameters<typeof runOp>[2]);
+    assert.match(open.summary, new RegExp(`^${id} scout queued \\d+m$`));
+  });
+});
+
+test('errand.list with an id shows the goal, the folder of the errand and its whole answer, and leaves it unread', async () => {
+  // Catches: an answer cut to a page, and a look at an errand that takes its unread result away from the persona.
+  const { out, agentPaths } = scoutOut();
+  const fixture = makeEnv({ errandSettings: { resultMaxChars: 10 }, agentPaths });
+  const { env, stores } = fixture;
+  await withCapturedLogs(async () => {
+    const id = String(
+      await finishedTask(fixture, 'find the\nchangelog', { text: 'It is at v3.2.\n\nSee the release page.' })
+    );
+    fs.mkdirSync(path.join(out, id), { recursive: true });
+    const shown = (
+      await runOp('errand.list', { id }, ctx(env, MEMBER) as unknown as Parameters<typeof runOp>[2])
+    ).summary.split('\n');
+    assert.match(shown[0], new RegExp(`^${id} scout done \\d+m$`));
+    assert.deepEqual(shown.slice(1, 4), ['goal: find the', 'changelog', `folder: ${path.join(out, id)}`]);
+    assert.deepEqual(shown.slice(-4), ['answer:', 'It is at v3.2.', '', 'See the release page.']);
+    assert.equal(stores.get()?.get(id)?.readAt, null);
+  });
+});
+
+test('errand.list with an id says the errand has no folder when the runner deleted it', async () => {
+  const { agentPaths } = scoutOut();
+  const fixture = makeEnv({ agentPaths });
+  await withCapturedLogs(async () => {
+    const id = String(await finishedTask(fixture, 'find the changelog', { text: '' }));
+    const shown = (
+      await runOp('errand.list', { id }, ctx(fixture.env, MEMBER) as unknown as Parameters<typeof runOp>[2])
+    ).summary.split('\n');
+    assert.ok(shown.includes('folder: none'), shown.join('\n'));
+    assert.equal(shown.at(-1), 'answer: empty');
+  });
+});
+
 // Who errand.cancel names to the service.
 test('errand.cancel tells the service who cancelled', async () => {
   const { env, errands } = makeEnv();

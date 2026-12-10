@@ -177,6 +177,8 @@ export type ErrandStore = {
   costs: (agents?: Array<string>) => AgentCosts;
   fileOf: (handle: unknown) => ErrandFileRef | null;
   fileExpired: (handle: unknown) => boolean;
+  /** The folder errand `id` works in, or null while none is there. */
+  folderOf: (id: unknown) => string | null;
   failOpen: (code: string) => number;
   expireFiles: () => number;
   /** The ends committed on the board and not marked delivered, oldest first; `eventId` is `errand-done:<errand id>`. */

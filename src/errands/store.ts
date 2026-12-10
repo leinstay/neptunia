@@ -726,6 +726,22 @@ export function createErrandStore({
     return { ...usedToday(agent), caps: dailyCaps(agent, config(), agentPaths) };
   }
 
+  /** The directory `errand` works in, inside the out directory of its agent; null for an unknown agent. */
+  function dirOf(errand: ErrandRecord): string | null {
+    const outDir = outDirOf(errand.agent, agentPaths);
+    return outDir ? path.resolve(outDir, errand.id) : null;
+  }
+
+  /**
+   * The folder errand `id` works in and leaves its files in, or null while none is there: before the run starts,
+   * after the runner's sweep, and for an unknown errand.
+   */
+  function folderOf(id: unknown): string | null {
+    const errand = find(id);
+    const dir = errand ? dirOf(errand) : null;
+    return dir !== null && !missing(dir) ? dir : null;
+  }
+
   /**
    * The file a handle `file:<errand id>/<name>` names: `{ path, name, contentType, bytes, errand }`
    * when the errand exists, its files have not expired and its result lists that name, the path
@@ -739,9 +755,8 @@ export function createErrandStore({
     if (!errand || errand.filesExpired === true) return null;
     const file = resultFilesOf(errand).find((entry) => entry?.name === parsed.name) ?? null;
     if (!file) return null;
-    const outDir = outDirOf(errand.agent, agentPaths);
-    if (!outDir) return null;
-    const base = path.resolve(outDir, errand.id);
+    const base = dirOf(errand);
+    if (!base) return null;
     const full = path.resolve(base, parsed.name);
     if (path.dirname(full) !== base) return null;
     return {
@@ -837,6 +852,7 @@ export function createErrandStore({
     costs,
     fileOf,
     fileExpired,
+    folderOf,
     failOpen,
     expireFiles,
     pendingEnds,

@@ -236,7 +236,7 @@
   },
   "errand.list": {
     "title": "List or check errands",
-    "whenToUse": "Reads the state of your errands, each with its id, agent, state, age and goal. With id it returns one errand, with the size of its result when done. With no argument it returns the open errands and the finished ones you have not read. With state, since, until or limit it lists every errand that matches, newest first.\nUSE FOR: the state of an errand you handed off, or an errand's id.\nRULES:\n- Your open errands already show in your request.",
+    "whenToUse": "Reads the state of your errands, each with its id, agent, state and age. With id it returns one errand with its goal, the folder its files are in and its whole answer, and leaves it unread. With no argument it returns the open errands and the finished ones you have not read. With state, since, until or limit it lists every errand that matches, newest first.\nUSE FOR: the state of an errand you handed off, or an errand's id.\nRULES:\n- Your open errands already show in your request.",
     "whenNotToUse": "DO NOT USE FOR (use these instead):\n- A finished errand's result -> errand.read",
     "args": {
       "id": "One errand's id.",

@@ -12,7 +12,9 @@
 // matches, newest first; `errand.read id [from]` returns the whole result in
 // pages of `errands.resultMaxChars` (the error, the sources and the files with their handles and
 // whether they expired come with the first page) and marks the errand read when its last page is
-// returned; `errand.resolve id` closes a finished errand (read too). Both follow the same view rule. Answers are operator lines (ids, agents, states, ages), the goal cut to one short line. A
+// returned; `errand.resolve id` closes a finished errand (read too). Both follow the same view rule. Answers are operator lines (ids, agents, states, ages).
+// A listing of `errand.list` leaves the goals out, and one errand comes with its goal as written, the folder it worked
+// in and its whole answer, and stays unread. A
 // filing tool of their turn links the intentions of that turn waiting for its errand (src/intentions/). In a heartbeat or
 // a diary turn their call carries `waitMs` and waits for the errand's end: its answer is the result as a result turn
 // shows it (src/errands/blocks.ts), `failed` with the errand's own code or `cancelled`, or, past `waitMs`,
@@ -87,15 +89,33 @@ const handlers = perEnv((env) => {
     );
   }
 
-  /** One line of an errand: id, agent, state (with the error code and `files-expired`), age, goal. */
-  function errandLine(errand: ErrandRecord): string {
+  /** The head of an errand's line: id, agent, state (with the error code and `files-expired`), age. */
+  function errandHead(errand: ErrandRecord): string {
     const minutes = Math.max(0, Math.floor((now() - (errand.createdAt ?? now())) / MINUTE_MS));
     const codes = [
       ...(errand.error && errand.state !== 'done' ? [errand.error] : []),
       ...(errand.filesExpired === true ? ['files-expired'] : []),
     ];
     const state = codes.length > 0 ? `${errand.state} (${codes.join(', ')})` : errand.state;
-    return `${errand.id} ${errand.agent} ${state} ${minutes}m: ${oneLine(errand.goal)}`;
+    return `${errand.id} ${errand.agent} ${state} ${minutes}m`;
+  }
+
+  /**
+   * One errand in full: its head, its goal as it was written, the folder it worked in (`none` while there is none),
+   * its usage and, once it ended, its whole answer.
+   */
+  function errandView(errand: ErrandRecord, folder: string | null): string {
+    const lines = [errandHead(errand), `goal: ${errand.goal.trim()}`, `folder: ${folder ?? 'none'}`];
+    const { usage } = errand;
+    if (usage)
+      lines.push(
+        `usage: ${usage.steps ?? 0} steps, ${(usage.usd ?? 0).toFixed(3)} USD, ${Math.round(usage.seconds ?? 0)} s`
+      );
+    if (!isOpenState(errand.state)) {
+      const answer = (errand.result?.text ?? '').trim();
+      lines.push(answer ? `answer:\n${answer}` : 'answer: empty');
+    }
+    return lines.join('\n');
   }
 
   /** A refusal of the store or the service as the operation's result. */
@@ -184,18 +204,7 @@ const handlers = perEnv((env) => {
     if (id) {
       const errand = store.get(id);
       if (!errand || !mayView(errand, context)) throw invalid(`no errand ${id}`, CODE.NOT_FOUND);
-      const lines = [errandLine(errand)];
-      const { result } = errand;
-      if (errand.state === 'done' && result) {
-        lines.push(
-          `result: ${result.text ? `${result.text.length} chars` : 'empty'}, ${result.sources?.length ?? 0} sources, ${result.files?.length ?? 0} files`
-        );
-      }
-      if (errand.usage)
-        lines.push(
-          `usage: ${errand.usage.steps ?? 0} steps, ${(errand.usage.usd ?? 0).toFixed(3)} USD, ${Math.round(errand.usage.seconds ?? 0)} s`
-        );
-      return lines.join('\n');
+      return errandView(errand, store.folderOf(errand.id));
     }
     if (
       ['state', 'since', 'until', 'limit'].some(
@@ -207,7 +216,7 @@ const handlers = perEnv((env) => {
     const listed = [...store.open(), ...store.unread()].filter((errand) => mayView(errand, context));
     return listed.length > 0
       ? listed
-          .map((errand) => (isOpenState(errand.state) ? errandLine(errand) : `${errandLine(errand)} (unread)`))
+          .map((errand) => (isOpenState(errand.state) ? errandHead(errand) : `${errandHead(errand)} (unread)`))
           .join('\n')
       : 'no open errands';
   }
@@ -233,7 +242,7 @@ const handlers = perEnv((env) => {
           (until === null || (errand.createdAt ?? 0) <= until)
       )
       .slice(0, limit);
-    return kept.length > 0 ? kept.map((errand) => errandLine(errand)).join('\n') : 'no errands match';
+    return kept.length > 0 ? kept.map((errand) => errandHead(errand)).join('\n') : 'no errands match';
   }
 
   /** A finished errand of the caller's view, or an `invalid` error: not found, not viewable, still open. */
@@ -257,7 +266,7 @@ const handlers = perEnv((env) => {
     if (!Number.isInteger(from) || from < 0 || (from > 0 && from >= text.length))
       throw invalid(`from must be between 0 and ${Math.max(0, text.length - 1)}`);
     const to = Math.min(text.length, from + page);
-    const lines = [errandLine(errand)];
+    const lines = [`${errandHead(errand)}: ${oneLine(errand.goal)}`];
     if (from === 0) {
       if (errand.error && errand.state !== 'done') lines.push(`error: ${errand.error}`);
       const listedSources = errand.result?.sources;
