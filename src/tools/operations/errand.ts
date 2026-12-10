@@ -12,7 +12,7 @@
 // matches, newest first; `errand.read id [from]` returns the whole result in
 // pages of `errands.resultMaxChars` (the error, the sources and the files with their handles and
 // whether they expired come with the first page) and marks the errand read when its last page is
-// returned; `errand.resolve id` closes a finished errand (read too). Both follow the same view rule. Answers are operator lines (ids, agents, states, ages).
+// returned; `errand.resolve id` closes a finished errand (read too). Both follow the same view rule. Answers are operator lines (ids, agents, states, the time an errand was filed in `bot.timezone`, ages).
 // A listing of `errand.list` leaves the goals out, and one errand comes with its goal as written, the folder it worked
 // in and its whole answer, and stays unread. A
 // filing tool of their turn links the intentions of that turn waiting for its errand (src/intentions/). In a heartbeat or
@@ -23,7 +23,8 @@
 import { opensPrivate } from '../../memory/open-private.ts';
 import { isOwnerCaller } from './grants.ts';
 import { oneLine } from '../../memory/clamp.ts';
-import { MINUTE_MS } from '../../time.ts';
+import { MINUTE_MS, zonedDay } from '../../time.ts';
+import { formatClock } from '../../format.ts';
 import { ERRAND_STATES, fileHandle, isOpenState } from '../../errands/store.ts';
 import { DEFAULT_RESULT_MAX_CHARS, errandResultText } from '../../errands/blocks.ts';
 import { defineOp, perEnv, invalid, denied } from './registry.ts';
@@ -89,15 +90,22 @@ const handlers = perEnv((env) => {
     );
   }
 
-  /** The head of an errand's line: id, agent, state (with the error code and `files-expired`), age. */
+  /**
+   * The head of an errand's line: id, agent, state (with the error code and `files-expired`), the time it was filed
+   * on the clock of `bot.timezone`, age.
+   */
   function errandHead(errand: ErrandRecord): string {
-    const minutes = Math.max(0, Math.floor((now() - (errand.createdAt ?? now())) / MINUTE_MS));
+    const filedAt = errand.createdAt ?? now();
+    const minutes = Math.max(0, Math.floor((now() - filedAt) / MINUTE_MS));
     const codes = [
       ...(errand.error && errand.state !== 'done' ? [errand.error] : []),
       ...(errand.filesExpired === true ? ['files-expired'] : []),
     ];
     const state = codes.length > 0 ? `${errand.state} (${codes.join(', ')})` : errand.state;
-    return `${errand.id} ${errand.agent} ${state} ${minutes}m`;
+    const configured = objOf(objOf(objOf(hot).config).bot).timezone;
+    const timezone = typeof configured === 'string' && configured !== '' ? configured : 'UTC';
+    const filed = `${zonedDay(filedAt, timezone)} ${formatClock(filedAt, timezone)}`;
+    return `${errand.id} ${errand.agent} ${state} ${filed} ${minutes}m`;
   }
 
   /**
