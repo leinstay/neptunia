@@ -334,6 +334,22 @@ function outDirOf(agent: string | null, agentPaths?: AgentPaths): string | null 
   return profile ? unitPaths(profile.unit, agentPaths?.env).out : null;
 }
 
+/** The directory `errand` works in, inside the out directory of its agent; null for an unknown agent. */
+function dirOf(errand: ErrandRecord, agentPaths?: AgentPaths): string | null {
+  const outDir = outDirOf(errand.agent, agentPaths);
+  return outDir ? path.resolve(outDir, errand.id) : null;
+}
+
+/** Whether `file` is missing (ENOENT); false when it is there or cannot be told. */
+function missing(file: string): boolean {
+  try {
+    fs.statSync(file);
+    return false;
+  } catch (err) {
+    return errorCode(err) === 'ENOENT';
+  }
+}
+
 /** The stored origin of an errand. What an internal turn asked for stays restricted to where it was asked. */
 function originOf(origin: AddInput['origin'] | undefined): ErrandOrigin {
   return {
@@ -464,16 +480,6 @@ export function createErrandStore({
     Promise.resolve(action(PERSONA_ID, journalFields(errand, phase, extra))).catch((err: unknown) =>
       log.warn('errands: journal failed', { id: errand.id, code: errorCode(err) })
     );
-  }
-
-  /** Whether `file` is missing (ENOENT); false when it is there or cannot be told. */
-  function missing(file: string): boolean {
-    try {
-      fs.statSync(file);
-      return false;
-    } catch (err) {
-      return errorCode(err) === 'ENOENT';
-    }
   }
 
   /**
@@ -727,6 +733,16 @@ export function createErrandStore({
   }
 
   /**
+   * The folder errand `id` works in and leaves its files in, or null while none is there: before the run starts,
+   * after the runner's sweep, and for an unknown errand.
+   */
+  function folderOf(id: unknown): string | null {
+    const errand = find(id);
+    const dir = errand ? dirOf(errand, agentPaths) : null;
+    return dir !== null && !missing(dir) ? dir : null;
+  }
+
+  /**
    * The file a handle `file:<errand id>/<name>` names: `{ path, name, contentType, bytes, errand }`
    * when the errand exists, its files have not expired and its result lists that name, the path
    * inside the agent's out directory (the agent's `out`, the profile's under the deployment's override); null otherwise.
@@ -739,9 +755,8 @@ export function createErrandStore({
     if (!errand || errand.filesExpired === true) return null;
     const file = resultFilesOf(errand).find((entry) => entry?.name === parsed.name) ?? null;
     if (!file) return null;
-    const outDir = outDirOf(errand.agent, agentPaths);
-    if (!outDir) return null;
-    const base = path.resolve(outDir, errand.id);
+    const base = dirOf(errand, agentPaths);
+    if (!base) return null;
     const full = path.resolve(base, parsed.name);
     if (path.dirname(full) !== base) return null;
     return {
@@ -837,6 +852,7 @@ export function createErrandStore({
     costs,
     fileOf,
     fileExpired,
+    folderOf,
     failOpen,
     expireFiles,
     pendingEnds,
