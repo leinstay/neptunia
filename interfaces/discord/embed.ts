@@ -86,6 +86,15 @@ function isDiscordGifFile(embed: EmbedInput | null | undefined, url: string | nu
   return isGifFileUrl(url) || thumbnailContentTypeOf(embed) === 'image/gif';
 }
 
+/**
+ * The address a GIF file on the Discord CDN downloads from: the thumbnail's, which is the file itself under the
+ * signature Discord issued for this message. A pasted link carries the signature it was copied with, or none, and the
+ * CDN answers 404 to a link with no signature or a lapsed one. An embed with no thumbnail keeps its own URL.
+ */
+function discordGifFileUrl(embed: EmbedInput | null | undefined, url: string | null): string | null {
+  return embed?.thumbnail?.url || url;
+}
+
 /** An embed's Discord type (`gifv`, `rich`, ...), lowercased: a plain object's `type`, a discord.js Embed's `data.type`. */
 function embedTypeOf(embed: EmbedInput | null | undefined): string {
   return String(embed?.type ?? embed?.data?.type ?? '').toLowerCase();
@@ -93,7 +102,7 @@ function embedTypeOf(embed: EmbedInput | null | undefined): string {
 
 /**
  * Whether an embed is a GIF (see classifyEmbed for the rules) and, for a GIF, the animation the GIF watch downloads
- * (gifAnimationUrl, or a Discord CDN GIF file's own URL), else null.
+ * (discordGifFileUrl for a Discord CDN GIF file, else gifAnimationUrl), else null.
  */
 function gifOf(
   embed: EmbedInput | null | undefined,
@@ -107,7 +116,7 @@ function gifOf(
   const isGifv = embedTypeOf(embed) === GIF_EMBED_TYPE && !onVideoSite;
   const discordGif = isDiscordGifFile(embed, url);
   const isGif = isGifv || GIF_PROVIDERS.has(providerName.toLowerCase()) || isGifHostUrl(url ?? '') || discordGif;
-  const animationUrl = isGif ? (gifAnimationUrl(embed, url) ?? (discordGif ? url : null)) : null;
+  const animationUrl = !isGif ? null : discordGif ? discordGifFileUrl(embed, url) : gifAnimationUrl(embed, url);
   return { isGif, animationUrl };
 }
 
@@ -119,8 +128,8 @@ function gifOf(
  * when its Discord type is `gifv` (a GIF-picker post, whatever the site),
  * its provider is tenor or giphy, its URL is on a GIF site (isGifHostUrl), or
  * it is a pasted link to a GIF file on the Discord CDN (isDiscordGifFile:
- * a `.gif` path or an `image/gif` thumbnail; its own URL is then the
- * animation). Any other Discord CDN link (a `.png`, ...) stays a link.
+ * a `.gif` path or an `image/gif` thumbnail; its thumbnail's signed address
+ * is then the animation). Any other Discord CDN link (a `.png`, ...) stays a link.
  * A `gifv` embed whose URL is on one of `videoSites` stays a link: the video
  * describer owns that site. `url` stays the page Discord embeds again when
  * it is posted.
@@ -128,8 +137,8 @@ function gifOf(
  * exposes one: Discord's own embed proxy (`media.discordapp.net` and
  * `images-ext-*.discordapp.net`) is reliably fetchable, unlike some
  * third-party thumbnail hosts. A gif embed that carries its animation (see
- * gifAnimationUrl: the `gifv` video, or a `.gif` link; or a Discord CDN GIF
- * file's own URL) adds `animationUrl`,
+ * gifAnimationUrl: the `gifv` video, or a `.gif` link; or discordGifFileUrl:
+ * a Discord CDN GIF file's signed address) adds `animationUrl`,
  * the file the GIF watch downloads; no other item ever has the key.
  * `thumbnailWidth` and `thumbnailHeight` are the thumbnail's pixel size when
  * Discord reports it (else null), for fitBox.
