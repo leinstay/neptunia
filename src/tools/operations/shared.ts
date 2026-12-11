@@ -646,7 +646,7 @@ const closedDirectChat = (info: { kind?: unknown; iface?: unknown } | null, cont
  * `denied` error (`not-allowed`) before anything is done. A post or an edit in the place of a diary mirror
  * (src/memory/db/mirrors.ts#isMirrorPlace, read through `store`) is a `denied` error (`diary-mirror`), the
  * chat the call runs in included, before a wake's hold keeps anything: only the mirrors' publisher writes there. A
- * post the caller writes as a diary entry (`entry`) passes a mirror's place.
+ * post the caller writes as a diary entry (`entry`) passes a mirror's place that `chatId` names.
  */
 export async function postingRef({
   reads,
@@ -673,7 +673,7 @@ export async function postingRef({
   if (!target) throw invalid('a channel is required');
   if (capability && publicationRefusal(context.publicationBoundary, target))
     throw denied('publication-boundary', 'not-allowed');
-  if (WRITING_NEEDS.has(need) && !entry && isMirrorPlace(store, target.iface, target.chatId))
+  if (WRITING_NEEDS.has(need) && !(entry && chatId) && isMirrorPlace(store, target.iface, target.chatId))
     throw denied(`a mirror of your diary, ${target.chatId}`, CODE.DIARY_MIRROR);
   if (target.iface === iface && target.chatId === (here ?? '')) return target;
   if (typeof CHANNEL_NEEDS[need] !== 'function') throw new Error(`unknown channel need: ${need}`);

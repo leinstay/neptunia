@@ -2,7 +2,8 @@
 // The handler bodies moved here from src/admin.ts unchanged; each `run` calls one of them with
 // the operation's `ctx` as the command context.
 
-import { drawPicture } from '../../media/draw.ts';
+import { depictedBy, drawPicture } from '../../media/draw.ts';
+import { entryPort } from '../../behavior/diary-calls.ts';
 import { imageFileName } from '../../behavior/mirror.ts';
 import { ImageGenError, UnsupportedImageModelError } from '../../llm/images.ts';
 import { roleModel } from '../../llm/roles.ts';
@@ -35,7 +36,8 @@ const handlers = perEnv((env) => {
    * the served place where the bot may send files (src/tools/operations/shared.ts#postingChat, checked
    * before anything is generated); the answer is then the line alone, or a `failed` result when the post did not go
    * through (`data.unknown` when it may have: never generated again). A posted picture answers its `marks`: `self` and the
-   * account ids of `people`, the members it shows besides the persona.
+   * account ids of `people`, the members it shows besides the persona. A picture for the place of a diary mirror is kept
+   * as a message of a diary entry (src/behavior/diary-calls.ts#entryPort).
    */
   async function cmdDraw(args: Obj, context: OpContext): Promise<unknown> {
     if (!images) return { status: 'failed', code: CODE.NOT_CONFIGURED, summary: 'image generation is not available' };
@@ -57,6 +59,7 @@ const handlers = perEnv((env) => {
             chatId: target,
             context,
             need: 'attach',
+            entry: env.diaryCalls !== null,
           })
         : null;
     if (postTo && (!port || typeof port.send !== 'function'))
@@ -105,8 +108,15 @@ const handlers = perEnv((env) => {
     const file = { attachment: picture.buffer, name: imageFileName(picture.mediaType) };
     if (!postTo) return { text: parts.join(' · '), files: [file] };
     if (!port) throw new Error("the persona's interface is not available");
-    // A wake turn's post is held for its end (src/tools/send-hold.ts).
-    const sent = await heldPort(port, context).send(
+    const accounts = accountsOf(args.people);
+    // A wake turn's post is held for its end (src/tools/send-hold.ts). A picture for a diary mirror's place is kept as
+    // a message of a diary entry, with the scene as its words and its marks.
+    const posting = entryPort(heldPort(port, context), { calls: env.diaryCalls, store: env.store }, context, {
+      words: request,
+      made: 'self',
+      depicts: depictedBy(env.store, self, accounts),
+    });
+    const sent = await posting.send(
       { iface: port.iface, chatId: postTo },
       {
         attachments: [{ name: file.name, data: file.attachment, contentType: picture.mediaType }],
@@ -114,7 +124,6 @@ const handlers = perEnv((env) => {
       }
     );
     // The marks of the persona's own picture: memory writes them on the posted item (src/turn/skill-calls.ts).
-    const accounts = accountsOf(args.people);
     if (sent?.status === 'ok')
       return {
         text: `${parts.join(' · ')} · posted in ${postTo}`,

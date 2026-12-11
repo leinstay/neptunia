@@ -286,7 +286,8 @@ function buildEnv({
     port,
     // The persona's errands (src/errands/service.ts): `errand.*`.
     errands,
-    // The entries of the persona's posts to a diary mirror (src/behavior/diary-calls.ts): `message.create`.
+    // The entries of the persona's posts to a diary mirror (src/behavior/diary-calls.ts): `message.create`, `draw.create`
+    // and `voice.say`.
     diaryCalls,
     // The HTTP fetch a post's `media` download uses (default: the global fetch).
     fetchImpl,

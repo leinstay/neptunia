@@ -20,6 +20,10 @@ import { call, completionOf, toolAnswer } from '../../../fixtures/tool-answers.t
 import { present, wrongly } from '../../../fixtures/loose-types.ts';
 import { directorAnswer } from '../../../fixtures/scene-answer.ts';
 import { OWNER_PERSON, ownedBy } from '../../../fixtures/owner-accounts.ts';
+import { openTestMemory } from '../../../fixtures/memory-db/service.ts';
+import { dbOf, seedMirror } from '../../../fixtures/diary-mirror.ts';
+import { SELF_PERSON } from '../../../../src/memory/db/ids.ts';
+import type { EntryCall } from '../../../../src/behavior/diary-calls.ts';
 
 // PR 7b: `admin.run` takes the operation's name (`status.show`, `config.set`, ...); every expectation is as it was.
 
@@ -695,5 +699,59 @@ describe('drawing media', () => {
     );
     assert.equal(refused.status, 'invalid');
     assert.equal(refused.code, 'unknown-message');
+  });
+
+  test('draw.create operation hands a picture for the place of a diary mirror to the diary and sends nothing', async () => {
+    // Catches: a picture for a mirror refused or sent past the diary, and one kept without its scene and its marks.
+    const { createFakeAdapter } = await import('../../../../scripts/lib/fake.ts');
+    const memory = await openTestMemory({ now: () => MEDIA_DRAW_NOW });
+    try {
+      seedMirror(memory.memoryDb, { iface: 'fake', chatId: 'd1', name: 'journal', at: MEDIA_DRAW_NOW });
+      world().channel({ id: 'd1', name: 'journal', placeId: 'g1' });
+      const port = createFakeAdapter({ iface: 'fake', selfId: 'self-id', now: () => MEDIA_DRAW_NOW });
+      const kept: Array<EntryCall> = [];
+      const admin = createAdmin({
+        reads: world().adopt(port, { sendsInHistory: true }),
+        hot: mediaDrawHot(),
+        store: {
+          ...mediaDrawStore(),
+          readMemory: <TResult>(read: (db: unknown) => TResult): TResult => read(dbOf(memory.memoryDb)),
+        },
+        client: mediaDrawClient(),
+        selfId: () => 'self-id',
+        getSelfName: () => 'Bot',
+        spontaneous: {},
+        calibrator: { ratio: 1 },
+        isServedRoot: (id: unknown) => id === 'g1',
+        images: mediaDrawRecordingImages(),
+        imageFetcher: mediaDrawImageFetcher(),
+        now: () => MEDIA_DRAW_NOW,
+        port,
+        diaryCalls: {
+          add: (entryCall) => {
+            kept.push(entryCall);
+            return Promise.resolve();
+          },
+          closeTurn: () => Promise.resolve(),
+          holds: () => false,
+        },
+      });
+      const ctx = { placeId: 'c1', accountId: '42', roleIds: [], actor: 'owner' };
+      const { result } = await withCapturedLogs(() =>
+        admin.runSkillOp('draw.create', { text: 'a pier', self: true, placeId: 'd1' }, ctx)
+      );
+      assert.equal(result.status ?? 'ok', 'ok', JSON.stringify(result));
+      assert.deepEqual(
+        kept.map(({ place, words, files }) => ({
+          chatId: place.chatId,
+          words,
+          files: files.map((file) => [file.name, file.made, file.depicts]),
+        })),
+        [{ chatId: 'd1', words: 'a pier', files: [['image.png', 'self', [SELF_PERSON]]] }]
+      );
+      assert.equal(port.calls.filter((entry) => entry.op === 'send').length, 0);
+    } finally {
+      await memory.close();
+    }
   });
 });

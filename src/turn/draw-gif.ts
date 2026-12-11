@@ -4,7 +4,6 @@
 
 import { accountOf, personOfMember, placeOfChat } from '../memory/addresses.ts';
 import { handleOf } from '../behavior/handles.ts';
-import { SELF_PERSON } from '../memory/db/ids.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PublicationBoundary } from '../tools/publication.ts';
@@ -19,7 +18,9 @@ import type { Reads } from '../interface/reads.ts';
 import type { Untyped } from '../tools/types.ts';
 import { ImageGenError, UnsupportedImageModelError } from '../llm/images.ts';
 import { log } from '../log.ts';
-import { drawPicture } from '../media/draw.ts';
+import { depictedBy, drawPicture } from '../media/draw.ts';
+import { entryPort } from '../behavior/diary-calls.ts';
+import type { DiaryCalls } from '../behavior/diary-calls.ts';
 import { freshAttachment, gifPostForm, gifPostUrl } from '../media/gif-post.ts';
 import type { GifForm } from '../media/gif-post.ts';
 import type { ChatInfo, ChatRef, MessageRef } from '../protocol/adapter.ts';
@@ -128,6 +129,7 @@ type DrawDraft = {
   staged?: Array<Staged>;
   diary?: { set?: unknown } | null;
   limits?: { add: (limit: { kind: string; where: string }) => void } | null;
+  turnKey?: { turnId?: string | null } | null;
 };
 
 /** What createDrawGif reads: the dependencies and the runner functions and state the pictures and GIFs use. */
@@ -147,6 +149,8 @@ export type DrawGifContext = {
   lastPostAt: Map<string, number>;
   diaryPictureGate: (config: DrawGifConfig, channel: ChatInfo, now: number) => PictureGate;
   describePicture?: DescribePicture;
+  /** The entries of the persona's posts to a diary mirror (src/behavior/diary-calls.ts); null when the core has none. */
+  diaryCalls?: DiaryCalls | null;
 };
 
 /** The trigger of a turn, as a picture or a GIF reads it. */
@@ -163,6 +167,8 @@ export type DrawGif = {
       draft?: DrawDraft | null;
       mode?: string | null;
       plain?: boolean;
+      /** The key of the call the tool answers, under which a picture for a diary mirror is kept. */
+      key?: string | null;
     },
     model?: string | null
   ) => Promise<DrawResult>;
@@ -202,6 +208,7 @@ export function createDrawGif(ctx: DrawGifContext): DrawGif {
     lastPostAt,
     diaryPictureGate,
     describePicture,
+    diaryCalls = null,
   } = ctx;
 
   /**
@@ -292,11 +299,11 @@ export function createDrawGif(ctx: DrawGifContext): DrawGif {
       draft = null,
       mode = null,
       plain = false,
+      key = null,
     }: Parameters<DrawGif['drawTool']>[1],
     model: string | null = null
   ): Promise<DrawResult> {
     const publicationBoundary = turnBoundary(draft, chatOf(channel));
-    const port = bindPublicationPort(iface, publicationBoundary);
     const none = { text: '' };
     const failed = (status: string, code: string | undefined, extra: object = {}): DrawResult => ({
       status,
@@ -311,6 +318,14 @@ export function createDrawGif(ctx: DrawGifContext): DrawGif {
     const shown = marksShown(self, accounts);
     // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the model's argument may be any JSON value, read as text
     const scene = String(args?.text ?? '');
+    const depicts = depictedBy(store, self, accounts);
+    // A picture for a diary mirror's place is kept as a message of a diary entry, with the scene as its words.
+    const port = entryPort(
+      bindPublicationPort(iface, publicationBoundary),
+      { calls: diaryCalls, store },
+      { turnId: draft?.turnKey?.turnId, idempotencyKey: key, publicationBoundary },
+      { words: scene, made: 'self', depicts }
+    );
     const asked = askedFor(trigger, triggerKind);
     const staging = mode === 'diary';
     if (staging) {
@@ -336,6 +351,8 @@ export function createDrawGif(ctx: DrawGifContext): DrawGif {
           chatId: given ?? reply?.placeId ?? null,
           context: { placeId: placeOfChat(store, channel), publicationBoundary },
           need: 'attach',
+          // A picture that names a diary mirror's place is written as a diary entry.
+          entry: diaryCalls !== null,
         });
         replyId = reply?.messageId ?? null;
         // The current channel: where no file can be posted nothing is generated (or paid for).
@@ -377,7 +394,6 @@ export function createDrawGif(ctx: DrawGifContext): DrawGif {
       // src/media/draw.ts#drawPicture hands on the image client's picture (src/llm/images.ts, generate).
       const picture = made.picture as Picture;
       if (staging) {
-        const depicts = [...(self ? [SELF_PERSON] : []), ...accounts.flatMap((id) => personOfMember(store, id) ?? [])];
         (draft ? (draft.staged ??= []) : []).push({ picture, self, text: scene, made: 'self', depicts });
         const seen = await seenData({
           placeId: placeOfChat(store, channel),

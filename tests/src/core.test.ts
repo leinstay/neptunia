@@ -869,7 +869,8 @@ test("one message that names the persona makes one observe row, one model reques
 });
 
 test('two posts of one turn that name a diary mirror reach it as one entry of two messages after the turn', async () => {
-  // Catches: an entry published at its first post, a turn whose end publishes nothing, and a post sent past the diary.
+  // Catches: an entry published at its first post, a turn whose end publishes nothing, a post sent past the diary, and
+  // a result that tells the persona of a sent message.
   const first = 'νυχτερινό κομμάτι';
   const second = 'κι έτσι φαίνεται από μέσα';
   const registered = new Date(Date.now() - 60_000).toISOString();
@@ -911,6 +912,7 @@ test('two posts of one turn that name a diary mirror reach it as one entry of tw
         return {
           posted: rig.posted('d1'),
           entries: db.prepare('SELECT text, kind FROM diary WHERE retired_at IS NULL').all(),
+          results: rig.requestText(1),
         };
       } finally {
         handle.close();
@@ -918,6 +920,8 @@ test('two posts of one turn that name a diary mirror reach it as one entry of tw
     }
   );
   assert.deepEqual(result.posted, [first, second]);
+  // A kept post has no message yet, and the persona reads that it was kept, not a sent message with no id.
+  assert.equal(result.results.includes('(message ?)'), false);
   assert.deepEqual(
     result.entries.map((row) => ({ ...row })),
     [{ text: `${first}\n${second}`, kind: null }]

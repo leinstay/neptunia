@@ -18,9 +18,9 @@
 // than the interface takes (`attachment-too-large`) or unreadable (`file-unreadable`). It may also
 // carry one GIF of the persona's library (`gif`, a handle), posted after the text or alone, counted like a
 // reply's `<gif>` (`unknown-gif`, refused before anything is posted).
-// A post that names the place of a diary mirror and answers no message reaches no
-// interface: it is handed to the diary (src/behavior/diary-calls.ts) as a message of an entry, with its file, and the
-// mirrors' publisher sends the entry when the turn ends. A GIF there is refused.
+// A post to the place of a diary mirror reaches no interface: its port hands each send to the diary as a message of an
+// entry (src/behavior/diary-calls.ts#entryPort), with its file, its reply and its GIF, and the mirrors' publisher sends
+// the entry when the turn ends.
 // Instead of either, it may repost a picture of one of the persona's OWN earlier messages (`media`, a message id or
 // link, `item` picking one of several attachments): the message is fetched, its attachment downloaded and
 // uploaded as a real file (never a link). Refused: another's message (`not-own-message`), an unknown or
@@ -43,9 +43,7 @@ import { ifaceOfChat } from '../../interface/cli-chat.ts';
 import type { Reads } from '../../interface/reads.ts';
 import type { Env } from './env.ts';
 import { chatsOfMessage } from '../../memory/db/message-families.ts';
-import { mirrorPlaceAt } from '../../memory/db/mirrors.ts';
-import type { DiaryPlace } from '../../memory/db/mirrors.ts';
-import type { DiaryCalls } from '../../behavior/diary-calls.ts';
+import { entryPort } from '../../behavior/diary-calls.ts';
 import type { MemoryDbService } from '../../memory/db/service.ts';
 
 /**
@@ -79,16 +77,18 @@ function checkedChat(
 
 /**
  * The chat `placeId` names (a chat of the persona's interface or a place id of any interface), checked
- * for what a post (a reply when `reply`) needs there. A post that may be written as a diary entry (`entry`) passes a
- * mirror's place.
+ * for what a post (a reply when `reply`) needs there.
  */
 function postTarget(
   env: Env,
   p: Adapter,
   context: OpContext,
-  { placeId, reply, entry }: { placeId: string | null; reply: boolean; entry: boolean }
+  placeId: string | null,
+  reply: boolean
 ): Promise<ChatRef> {
   const need = reply ? 'reply' : 'send';
+  // A post that names a diary mirror's place is written as a diary entry.
+  const entry = env.diaryCalls !== null;
   return postingRef({ reads: env.reads, store: env.store, iface: p.iface, chatId: placeId, context, need, entry });
 }
 
@@ -110,9 +110,13 @@ function keyedPort(real: Adapter, context: OpContext): Adapter {
   return keyed;
 }
 
-/** The port of the persona's post: `real` bound to the turn's boundary, held for a wake turn's end (src/tools/send-hold.ts), keyed. */
-function postPort(real: Adapter, context: OpContext): Adapter {
-  return keyedPort(heldPort(bindPublicationPort(real, context.publicationBoundary), context), context);
+/**
+ * The port of the persona's post: `real` bound to the turn's boundary, held for a wake turn's end
+ * (src/tools/send-hold.ts), keyed, and a send to a diary mirror's place kept as a message of a diary entry.
+ */
+function postPort(env: Env, real: Adapter, context: OpContext): Adapter {
+  const keyed = keyedPort(heldPort(bindPublicationPort(real, context.publicationBoundary), context), context);
+  return entryPort(keyed, { calls: env.diaryCalls, store: env.store }, context);
 }
 
 /** How far back `last` looks for the persona's own message: the most messages one history read returns on the platform (100). */
@@ -192,8 +196,6 @@ const handlers = perEnv((env) => {
   const { store, assertNotPaused } = env;
   const { reads } = env;
   const port = env.port as Adapter | null | undefined;
-  // The entries of the persona's posts to a mirror (src/behavior/diary-calls.ts); null when the core gave none.
-  const { diaryCalls } = env;
   const fetchImpl = typeof env.fetchImpl === 'function' ? env.fetchImpl : fetch;
   const clock = typeof env.now === 'function' ? env.now : Date.now;
 
@@ -250,49 +252,6 @@ const handlers = perEnv((env) => {
   }
 
   /**
-   * Where a post goes: its chat, checked for what the post needs there, and the mirror whose diary entry it is. A post
-   * is an entry when it names the place of a mirror and answers no message. A GIF on one is an `invalid` error.
-   */
-  async function targetOf(
-    args: Obj,
-    context: OpContext,
-    p: Adapter,
-    { given, reply }: { given: string | null; reply: { placeId: string | null; messageId: string } | null }
-  ): Promise<{ to: ChatRef; mirror: { calls: DiaryCalls; place: DiaryPlace } | null }> {
-    const calls = given !== null && reply === null ? diaryCalls : null;
-    const to = await postTarget(env, p, context, {
-      placeId: given ?? reply?.placeId ?? null,
-      reply: reply !== null,
-      entry: calls !== null,
-    });
-    const place = calls ? mirrorPlaceAt(store, to.iface, to.chatId) : null;
-    if (!calls || !place) return { to, mirror: null };
-    if (textOf(args.gif).trim()) throw invalid('a diary entry carries text and one file, no GIF');
-    return { to, mirror: { calls, place } };
-  }
-
-  /**
-   * The post handed to the diary as a message of its turn's entry for `mirror` (src/behavior/diary-calls.ts), answered
-   * with `labels.tools.result.entryKept`, read now: the entry goes out when the turn ends.
-   */
-  async function keepEntry(
-    mirror: { calls: DiaryCalls; place: DiaryPlace },
-    context: OpContext,
-    { text, attachment }: { text: string; attachment: Upload | null }
-  ): Promise<Obj> {
-    await mirror.calls.add({
-      turnId: typeof context.turnId === 'string' ? context.turnId : null,
-      key: typeof context.idempotencyKey === 'string' ? context.idempotencyKey : null,
-      place: mirror.place,
-      text,
-      file: attachment ? { ...attachment, contentType: attachment.contentType ?? null } : null,
-      ...(context.publicationBoundary ? { publicationBoundary: context.publicationBoundary } : {}),
-    });
-    const { labels } = objOf(objOf(env.hot).prompts);
-    return { text: textOf(objOf(objOf(objOf(labels).tools).result).entryKept) };
-  }
-
-  /**
    * The persona's own text posted as theirs: the channel checked, the reply target in it. A `gif`
    * (their library's handle) follows the text, or goes alone when the text is empty, as a `<gif>`
    * of a reply turn does (src/media/gif-post.ts): the entry's URL as the text of a message of
@@ -307,11 +266,10 @@ const handlers = perEnv((env) => {
     const given = args.placeId ? idText(args.placeId) : null;
     if (given && reply?.placeId && given !== reply.placeId)
       throw invalid('the message is not in that channel', CODE.UNKNOWN_MESSAGE);
-    const { to, mirror } = await targetOf(args, context, p, { given, reply });
+    const to = await postTarget(env, p, context, given ?? reply?.placeId ?? null, reply !== null);
     const { chatId } = to;
     const entry = gifEntry(env, args);
     const attachment = (await errandFile(env, args, context, chatId, p)) ?? (await mediaFile(args, context, p));
-    if (mirror) return keepEntry(mirror, context, { text, attachment });
     const content: Content = {
       text,
       ...(attachment ? { attachments: [attachment] } : {}),
@@ -376,7 +334,7 @@ const handlers = perEnv((env) => {
     assertNotPaused();
     if (context?.actor !== 'persona')
       throw denied("message.create posts only the persona's own words", CODE.OWNER_ONLY);
-    return post(args, context, postPort(requirePort(), context));
+    return post(args, context, postPort(env, requirePort(), context));
   }
 
   /** The port, or an Error naming what is missing. */

@@ -839,7 +839,7 @@ async function buildCore(
   // The persona's interface (src/interface/port.js): every effect of their replies goes through it,
   // after the skill gateway (src/tools/gateway.ts) let the call pass. It is the guarded port: a send to a diary
   // mirror's place goes nowhere (`diary-mirror`); only the mirrors' publisher below holds the link's own adapter, and
-  // a message of the persona that names such a place is a diary entry it sends (`diaryCalls`).
+  // a post of the persona that names such a place is a diary entry it sends (`diaryCalls`).
   // Their replies in the command line chat (`iface: 'cli'`) go to the open chat, every other effect to the served
   // interface; with no chat open a text reply there is kept for the chat, and a history read there answers the stored
   // lines alone.
@@ -1007,6 +1007,7 @@ async function buildCore(
   const personLinks = createPersonLinks({ hot, memoryDb, port: iface, now: clock });
   const turns = createTurnRunner({
     personLinks,
+    diaryCalls,
     // The persona's eyes on a picture they drew: a posted one through its attachment, cached under the place their chat window
     // reads (the top of the chat's tree), a staged one from its bytes alone.
     describePicture: (picture) =>
@@ -1302,7 +1303,7 @@ async function buildCore(
     port: iface,
     // /nep task: the persona's errands.
     errands,
-    // `message.create` to a diary mirror's place: the post is kept as a diary entry.
+    // A post to a diary mirror's place is kept as a diary entry.
     diaryCalls,
     // /nep task intent: the persona's intentions.
     intentions,
