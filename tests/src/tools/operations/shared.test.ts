@@ -4,6 +4,8 @@
 // templates, so the links below are the ones it would hand out.
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { channel, IFACE, message, ROOT as POSTING_NEEDS_ROOT, rig, type Rig } from '../../../fixtures/reads-rig.ts';
 import {
   messageRefOf,
@@ -14,6 +16,7 @@ import {
 } from '../../../../src/tools/operations/shared.ts';
 import { createFakeAdapter } from '../../../../scripts/lib/fake.ts';
 import { buildProfileSummary, createAdmin, setPath, unsetPath } from '../../../../src/admin.ts';
+import type { DiaryCalls } from '../../../../src/behavior/diary-calls.ts';
 import { guardMirrorPort } from '../../../../src/behavior/mirror.ts';
 import { createTurnRunner } from '../../../../src/behavior/turn.ts';
 import { createReads } from '../../../../src/interface/reads.ts';
@@ -240,7 +243,24 @@ async function root({ enabled = true }: { enabled?: boolean } = {}) {
   /** Every send that reached the interface to `chatId`. */
   const sendsTo = (chatId: string) =>
     adapter.calls.filter((entry) => entry.op === 'send' && (entry.args[0] as { chatId?: string }).chatId === chatId);
-  return { memory, adapter, reads, port, sendsTo };
+  // The posts handed to the diary as messages of an entry: the chat of the mirror each names, its text and its file.
+  const entries: Array<{ chatId: string; text: string; file: string | null }> = [];
+  const diaryCalls: DiaryCalls = {
+    add: ({ place, text, file }) => {
+      const kept = file ? `${file.name}:${file.data.length}:${file.contentType}` : null;
+      entries.push({ chatId: place.chatId, text, file: kept });
+      return Promise.resolve();
+    },
+    closeTurn: () => Promise.resolve(),
+  };
+  // The file of an errand, three bytes on disk, as `file:t1/piece.mp3` names it.
+  const piece = join(memory.dataDir, 'piece.mp3');
+  writeFileSync(piece, new Uint8Array([1, 2, 3]));
+  const errands = {
+    fileOf: ({ handle }: { handle: string }) =>
+      handle === 'file:t1/piece.mp3' ? { path: piece, name: 'piece.mp3', contentType: 'audio/mpeg' } : null,
+  };
+  return { memory, adapter, reads, port, sendsTo, entries, diaryCalls, errands };
 }
 
 type Root = Awaited<ReturnType<typeof root>>;
@@ -297,6 +317,8 @@ async function turnIn(
     reads: core.reads,
     images,
     speech,
+    diaryCalls: core.diaryCalls,
+    errands: core.errands,
   });
   const turns = createTurnRunner({
     hot,
@@ -316,6 +338,8 @@ async function turnIn(
     speech,
     skills: skillRegistry(),
     journal: null,
+    // The turn checks a call's file handle against the errands before the operation reads the file.
+    errands: { ...core.errands, budget: () => null },
     runOp: admin.runSkillOp,
     runOwnOp: admin.runOwnSkillOp,
     runInitiativeOp: admin.runInitiativeSkillOp,
@@ -378,13 +402,33 @@ const intentionWake = {
 
 // ---- a send aimed at a mirror place -----------------------------------------------------------------------------
 
-test('a message, a picture and a voice from an ordinary turn elsewhere are refused diary-mirror', async () => {
+test('a message that names a mirror place from a turn elsewhere is handed to the diary and reaches no interface', async () => {
+  // Catches: a post to a mirror sent past the diary, and one still refused although it names its place.
   const core = await root();
   const logs = await turnIn(core, {
     here: 'c1',
     answers: [
       toolAnswer('', [
         call('message.create', { place: '#journal', text: 'από εδώ' }),
+        call('message.create', { place: '#journal', text: 'με ήχο', file: 'file:t1/piece.mp3' }),
+      ]),
+      '<skip/>',
+    ],
+  });
+  assert.deepEqual(calledOf(logs), ['message.create:ok', 'message.create:ok']);
+  assert.deepEqual(core.entries, [
+    { chatId: MIRROR, text: 'από εδώ', file: null },
+    { chatId: MIRROR, text: 'με ήχο', file: 'piece.mp3:3:audio/mpeg' },
+  ]);
+  assert.deepEqual(core.sendsTo(MIRROR), [], 'nothing reaches the interface there');
+});
+
+test('a picture and a voice from an ordinary turn elsewhere are refused diary-mirror', async () => {
+  const core = await root();
+  const logs = await turnIn(core, {
+    here: 'c1',
+    answers: [
+      toolAnswer('', [
         call('draw.create', { people: [], place: '#journal', text: 'a pier' }),
         call('voice.say', { place: '#journal', text: 'από εδώ' }),
       ]),
@@ -393,12 +437,28 @@ test('a message, a picture and a voice from an ordinary turn elsewhere are refus
   });
   assert.deepEqual(core.sendsTo(MIRROR), [], 'nothing reaches the interface there');
   // The posting check refuses a post there before any send or any picture is made
-  // (src/tools/operations/shared.ts#postingRef), a refusal with the status `denied`.
-  assert.deepEqual(calledOf(logs), [
-    'message.create:denied/diary-mirror',
-    'draw.create:denied/diary-mirror',
-    'voice.say:denied/diary-mirror',
-  ]);
+  // (src/tools/operations/shared.ts#postingRef), a refusal with the status `denied`. A message that names the place is
+  // a diary entry and has its own test above, so this one holds the two posts that stay refused.
+  assert.deepEqual(calledOf(logs), ['draw.create:denied/diary-mirror', 'voice.say:denied/diary-mirror']);
+  assert.deepEqual(core.entries, []);
+});
+
+test('a reply to a message in a mirror place and a message with a GIF there are refused and write no entry', async () => {
+  // Catches: a reply taken as an entry, which has no message to answer, and a GIF dropped from an entry without a word.
+  const core = await root();
+  const logs = await turnIn(core, {
+    here: 'c1',
+    answers: [
+      toolAnswer('', [
+        call('message.create', { place: '#journal', reply: `m-${MIRROR}`, text: 'από εδώ' }),
+        call('message.create', { place: '#journal', gif: 'g1', text: 'από εδώ' }),
+      ]),
+      '<skip/>',
+    ],
+  });
+  assert.deepEqual(calledOf(logs), ['message.create:denied/diary-mirror', 'message.create:invalid/invalid-args']);
+  assert.deepEqual(core.entries, []);
+  assert.deepEqual(core.sendsTo(MIRROR), [], 'nothing reaches the interface there');
 });
 
 test("the persona's message and GIF in an intention turn that runs in a mirror place are refused diary-mirror", async () => {
@@ -425,7 +485,7 @@ test("the persona's message in a live intention turn in a mirror place is refuse
   assert.deepEqual(hold.sends, [], 'no delivery waits for the wake to complete');
 });
 
-test('a message aimed at a mirror place from a live intention turn elsewhere is refused diary-mirror and held nowhere', async () => {
+test('a message that names a mirror place from a live intention turn elsewhere is handed to the diary and held nowhere', async () => {
   const core = await root();
   const hold = createSendHold();
   const logs = await turnIn(core, {
@@ -434,7 +494,10 @@ test('a message aimed at a mirror place from a live intention turn elsewhere is 
     hold,
     answers: [toolAnswer('', [call('message.create', { place: '#journal', text: 'από εδώ' })]), '<skip/>'],
   });
-  assert.deepEqual(calledOf(logs), ['message.create:denied/diary-mirror']);
+  // The expectation was a `diary-mirror` refusal: a message that names a mirror's place is a diary entry, which the
+  // mirrors' publisher sends, so the call works and the wake's hold still keeps nothing of it.
+  assert.deepEqual(calledOf(logs), ['message.create:ok']);
+  assert.deepEqual(core.entries, [{ chatId: MIRROR, text: 'από εδώ', file: null }]);
   assert.deepEqual(hold.sends, [], 'no delivery waits for the wake to complete');
 });
 

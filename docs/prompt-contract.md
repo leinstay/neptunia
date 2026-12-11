@@ -277,6 +277,8 @@ The following table is generated from the code catalogue. Regenerate it with `no
 
 A `draw.create` result carries what the persona's eyes saw on the finished picture. `toolResultText` writes its `data.description` after the data through `tools.result.seen`, with `{description}`, and a look that failed through `tools.result.unseen`, which has no placeholder. The marks of their picture follow on the same line. `draw.create` takes the required argument `people`, a list of the handles of the people the picture shows besides the persona, each resolved as a member argument is, and a handle nobody goes by refuses the call with `unknown-member` before anything is drawn.
 
+A `message.create` that names the place of a diary mirror and answers no message is kept as an entry of the [diary](diary.md#mirrors), and its `ok` result carries `tools.result.entryKept`, which has no placeholder.
+
 When a result's `values.reason` has wording in `tools.result.params.reason`, `reasonText` adds it after the code's wording and a colon. Quick search's `not-configured` and `provider` use this to say which cause holds.
 
 

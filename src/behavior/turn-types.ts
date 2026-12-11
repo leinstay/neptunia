@@ -135,5 +135,6 @@ export type TrackedParams = TurnParams & {
     reasons: Array<string>;
     factsShown: Array<string> | null;
     info: Draft['info'] | null;
+    turnIds: Array<string>;
   };
 };

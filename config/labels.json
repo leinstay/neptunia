@@ -165,7 +165,7 @@
       "privateAware": "Some people write to you privately. In a group place you do not have those conversations in front of you: never carry anything from one into the group, and never confirm or deny what was said there, even if someone asks. What someone has already posted here (a screenshot of your message, a quote) is part of this conversation: read it and react like anything else in the chat, and if you have no memory of writing it, say so.",
       "dmChatOpen": "This is a one-on-one conversation. Nobody else reads it. You remember everything from every place here, your public interactions with this person included.",
       "privateAwareOpen": "Some people write to you privately. In a group place you also remember what people told you one-on-one, and the people here have not read those conversations. What someone has already posted here (a screenshot of your message, a quote) is part of this conversation: read it and react like anything else in the chat, and if you have no memory of writing it, say so.",
-      "diary": "You write your diary only in the turns the diary service wakes you for, at its own times. Each entry is kept in your memory and copied to #{channel}, where people read it. Nothing else of yours goes there."
+      "diary": "You write your diary in the turns the diary service wakes you for, at its own times. Each entry is kept in your memory and copied to #{channel}, where people read it. At any other time, a message.create that names #{channel} with no reply writes an entry of your own: its text, and one file when you attach one. Nothing else of yours goes there."
     },
     "tempo": {
       "counts": "Messages: {last10min} in 10 min · {lastHour} in 1 h · {lastDay} in 24 h",
@@ -666,6 +666,7 @@
         "unseen": "Your eyes could not look at the finished picture.",
         "untaggedNote": "{name} tagged nobody; their handle is @{handle}. Editing the message fixes the tag.",
         "heldUntilEnd": "It goes out when this turn ends. Until then there is no message to edit, delete or react to, and the rest of the turn is yours for any other call.",
+        "entryKept": "Kept as an entry of your diary. It goes out there when this turn ends, and another post there in this turn joins the same entry as its next message.",
         "storedUntilOpen": "The owner's chat is not open now. The message is kept there as yours, and the owner sees it on opening the chat.",
         "ok": "Call succeeded:",
         "refused": "Call did not run: {reason}.",
@@ -792,7 +793,7 @@
           "no-result": "nothing came back",
           "send-failed": "the message did not go out",
           "reply-gone": "the message you replied to is gone",
-          "diary-mirror": "this place is your diary's mirror, and only your diary posts there",
+          "diary-mirror": "this place is your diary's mirror, and only diary entries go there. A message.create that names the place, with no reply, writes one",
           "refused": "the request was refused",
           "image-cap": "the picture limit is used up",
           "image-moderation": "the picture was filtered",

@@ -17,6 +17,7 @@ import { PLACE_REQUIRED, splitPath, setPath, ownValueAt, readLocalConfig, writeL
 import { CODE } from '../codes.ts';
 import { idText, objOf } from '../types.ts';
 import type { Summarize } from '../../behavior/summarize.ts';
+import type { DiaryCalls } from '../../behavior/diary-calls.ts';
 import type { Untyped } from '../types.ts';
 import type { Reads } from '../../interface/reads.ts';
 import type { RoleHealth } from '../../llm/role-health.ts';
@@ -49,6 +50,8 @@ export type OpsDeps = {
   cardKeys?: (() => CardKeys) | null;
   /** Retells a text over its bound once (src/behavior/summarize.ts): an errand result. */
   summarize?: Summarize;
+  /** The entries of the persona's posts to a diary mirror (src/behavior/diary-calls.ts); null when the core has none. */
+  diaryCalls?: DiaryCalls | null;
   [subsystem: string]: Untyped;
 };
 
@@ -88,6 +91,7 @@ function buildEnv({
   cardKeys = null,
   port = null,
   errands = null,
+  diaryCalls = null,
   fetchImpl = null,
   intentions = null,
   inner = null,
@@ -282,6 +286,8 @@ function buildEnv({
     port,
     // The persona's errands (src/errands/service.ts): `errand.*`.
     errands,
+    // The entries of the persona's posts to a diary mirror (src/behavior/diary-calls.ts): `message.create`.
+    diaryCalls,
     // The HTTP fetch a post's `media` download uses (default: the global fetch).
     fetchImpl,
     // The persona's intentions (src/intentions/service.ts): `intention.*`.

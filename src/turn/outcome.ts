@@ -71,6 +71,8 @@ type Ends = {
   reasons: Array<string>;
   factsShown: Array<string> | null;
   info: EndChannel | null;
+  /** The turn id the calls of each attempt carried: one, or one per part of a message answered part by part. */
+  turnIds: Array<string>;
 };
 
 /** How a turn ended, as the end hook hears it (src/behavior/missed.ts). */
@@ -94,6 +96,8 @@ export type TurnEnd = {
   /** The trigger author's lines its settle wait read as part of the call and answered with it. */
   folded?: Array<string>;
   turnId: unknown;
+  /** The turn id the calls of the run carried, a thrown attempt's included. */
+  turnIds: Array<string>;
 };
 
 /** What an attempt's draft holds that the facts of its end read. */
@@ -289,7 +293,7 @@ export function createOutcome(ctx: OutcomeContext): Outcome {
     // Every attempt that started in the journal (runTurnOnce), closed here, at the one exit.
     const attempts: Array<unknown> = [];
     // What every attempt posted in reply to and why it ended (runTurnOnce), for the end hook.
-    const ends: Ends = { replyTargets: [], folded: [], reasons: [], factsShown: null, info: null };
+    const ends: Ends = { replyTargets: [], folded: [], reasons: [], factsShown: null, info: null, turnIds: [] };
     // A diary post is nowhere: one called with no chat rides in none.
     const nowhere = params?.mode === 'diary' && !params.chat ? { chat: null } : {};
     const tracked = { ...params, ...nowhere, journalAttempts: attempts, turnEnds: ends };
@@ -420,6 +424,7 @@ export function createOutcome(ctx: OutcomeContext): Outcome {
       replyTargets: [...new Set(ends.replyTargets)],
       folded: [...new Set(ends.folded)],
       turnId: result?.turnId ?? null,
+      turnIds: [...new Set(ends.turnIds)],
     };
     Promise.resolve()
       // Read when the hook runs, as it is set then (setOnTurnEnd).

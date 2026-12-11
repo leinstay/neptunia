@@ -26,12 +26,14 @@
 // queued before a narrowing ends `failed` with `audience-excluded`.
 //
 // The reads of the mirrors (`mirrorPlaces`, `diaryPlaces`, `isMirrorPlace`, `diaryChatIds`) live with the memory
-// database (src/memory/db/mirrors.ts) and are passed on from here to the behaviour modules. The persona does not write
-// in a mirror place, which only copies the diary: posts and edits there are refused at the call with the code
+// database (src/memory/db/mirrors.ts) and are passed on from here to the behaviour modules. Nothing of the persona
+// reaches a mirror place past the diary: posts and edits there are refused at the call with the code
 // `diary-mirror` (src/tools/operations/shared.ts#postingRef), `guardMirrorPort` is the core's outbound port, which
 // refuses every other send there with the same code, and the message handler opens no turn for an event there
-// (src/behavior/pipeline.js). The owner's commands read and change the mirrors through src/behavior/mirror-desk.ts.
-// Logs carry counts and codes, never a text.
+// (src/behavior/pipeline.js). A message that names the place and answers none is stored as an entry of the diary
+// (src/behavior/diary-calls.ts), which this publisher sends like any other.
+// The owner's commands read and change the mirrors through src/behavior/mirror-desk.ts. Logs carry counts and codes,
+// never a text.
 
 import { diaryPublicationRefusal } from '../tools/publication.ts';
 import type { PublicationBoundary } from '../tools/publication.ts';
