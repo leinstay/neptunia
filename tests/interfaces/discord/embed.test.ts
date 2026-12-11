@@ -132,6 +132,19 @@ test('classifyEmbed: a Discord-hosted .gif link is a gif: the proxy URL as the s
   assert.equal(cdn.animationUrl, 'https://cdn.discordapp.com/attachments/1/2/Dance.GIF');
 });
 
+test("classifyEmbed: a Discord-hosted .gif link pasted without its signature takes the thumbnail's signed address as the animation", () => {
+  const pasted = 'https://media.discordapp.net/attachments/1/2/dance.gif';
+  const signed = `${pasted}?ex=1&is=2&hm=3&`;
+  const item = classifyEmbed({
+    type: 'image',
+    url: pasted,
+    thumbnail: { url: signed, proxyURL: signed, width: 588, height: 440, contentType: 'image/gif' },
+  });
+  assert.equal(item.kind, 'gif');
+  assert.equal(item.animationUrl, signed, 'the pasted address answers 404 without a signature');
+  assert.equal(item.url, pasted, 'the link the chat shows stays as it was posted');
+});
+
 test('classifyEmbed: a Discord-hosted link whose thumbnail is image/gif is a gif whatever its path', () => {
   const url = 'https://media.discordapp.net/attachments/1/2/dance';
   const viaData = classifyEmbed(discordFileEmbed(url));
