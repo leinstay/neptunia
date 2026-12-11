@@ -28,7 +28,14 @@ export type StoredMessage = {
   at: number;
   seq: number;
   text: string;
-  attachments: Array<{ name: string; data?: Uint8Array; url?: string; contentType?: string; size?: number }>;
+  attachments: Array<{
+    name: string;
+    data?: Uint8Array;
+    url?: string;
+    contentType?: string;
+    size?: number;
+    voice?: { durationSecs: number; waveform: string };
+  }>;
   replyTo: { messageId?: string } | null;
   reactions: Set<string>;
   deleted: boolean;

@@ -481,6 +481,7 @@ export const labels = {
       coerced: '{arg} read as {value}',
       untaggedNote: '{name} tagged nobody; handle @{handle}',
       storedUntilOpen: 'kept until the chat opens',
+      entryKept: 'kept as a diary entry',
       ok: 'skill ok, data:',
       refused: 'skill refused: {reason}',
       failed: 'skill failed: {reason}',

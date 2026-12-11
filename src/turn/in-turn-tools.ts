@@ -283,7 +283,8 @@ export function createInTurnTools(ctx: InTurnToolsContext): InTurnTools {
     const messageOf = (messageId: string, call?: InTurnCall): HistoryMessage | null =>
       cachedMessage(call?.messageRef, messageId, draft?.searchRefs, history ?? [], chatOf(channel));
     return {
-      'draw.create': (args) => routes.tool('drawing', (model) => drawTool(args, where, model)),
+      'draw.create': (args, call) =>
+        routes.tool('drawing', (model) => drawTool(args, { ...where, key: call?.idempotencyKey ?? null }, model)),
       // The account the persona links is the one they answer, in the conversation they stand in.
       'person.link': (args) => {
         const native = trigger?.authorId ?? null;

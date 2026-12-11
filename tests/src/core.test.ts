@@ -32,7 +32,15 @@ import { applyWakeQueueWrite } from '../../src/memory/db/wake-queue.ts';
 import { connectSocket } from '../../src/protocol/wire.ts';
 import { createFakeAdapter } from '../../scripts/lib/fake.ts';
 import { start } from '../../scripts/lib/fake-interface.ts';
-import { ANSWER, channelInfo, deliver, lineEvent, until as fakeUntil } from '../fixtures/core-over-fake.ts';
+import {
+  ANSWER,
+  SELF,
+  channelInfo,
+  deliver,
+  lineEvent,
+  until as fakeUntil,
+  withFakeCore,
+} from '../fixtures/core-over-fake.ts';
 import { withCapturedLogs } from '../fixtures/capture-logs.ts';
 import { chainsOf } from '../fixtures/chains.ts';
 import {
@@ -857,6 +865,66 @@ test("one message that names the persona makes one observe row, one model reques
         [SLICE_ANSWER]
       );
     })
+  );
+});
+
+test('two posts of one turn that name a diary mirror reach it as one entry of two messages after the turn', async () => {
+  // Catches: an entry published at its first post, a turn whose end publishes nothing, a post sent past the diary, and
+  // a result that tells the persona of a sent message.
+  const first = 'νυχτερινό κομμάτι';
+  const second = 'κι έτσι φαίνεται από μέσα';
+  const registered = new Date(Date.now() - 60_000).toISOString();
+  let dbPath = '';
+  const { result } = await withFakeCore(
+    {
+      config: { bot: { timezone: 'UTC', access: { 'message.create': { users: [SELF.id] } } } },
+      answers: [
+        toolAnswer('', [
+          call('message.create', { place: '#journal', text: first }),
+          call('message.create', { place: '#journal', text: second }),
+        ]),
+        '<skip/>',
+      ],
+      // A mirror on the chat `d1`, registered before the core starts.
+      prepare: (dataDir) => {
+        dbPath = join(dataDir, 'memory.db');
+        const handle = openMemoryDb(dbPath);
+        const db = handle.db as { prepare(sql: string): { run(...values: Array<unknown>): unknown } };
+        db.prepare(
+          "INSERT INTO places (id, iface, kind, native_id, parent_id, scope_kind, name) VALUES ('fake:channel:d1', 'fake', 'channel', 'd1', NULL, 'group', 'journal')"
+        ).run();
+        db.prepare(
+          "INSERT INTO mirrors (id, row_kind, place_id, enabled, created_at, created_by, extra) VALUES ('mirror:test', 'diary', 'fake:channel:d1', 1, ?, 'test', NULL)"
+        ).run(registered);
+        handle.close();
+      },
+      seed: (fake) => {
+        fake.seedChat(channelInfo('c1'));
+        fake.seedChat(channelInfo('d1', { name: 'journal' }));
+      },
+    },
+    async (rig) => {
+      await rig.emit(deliver(rig.fake, { id: 'm1', text: 'γράψε το στο ημερολόγιο', at: Date.now(), mention: true }));
+      await fakeUntil(() => rig.posted('d1').length === 2);
+      const handle = openMemoryDb(dbPath, { readOnly: true });
+      try {
+        const db = handle.db as { prepare(sql: string): { all(): Array<Row> } };
+        return {
+          posted: rig.posted('d1'),
+          entries: db.prepare('SELECT text, kind FROM diary WHERE retired_at IS NULL').all(),
+          results: rig.requestText(1),
+        };
+      } finally {
+        handle.close();
+      }
+    }
+  );
+  assert.deepEqual(result.posted, [first, second]);
+  // A kept post has no message yet, and the persona reads that it was kept, not a sent message with no id.
+  assert.equal(result.results.includes('(message ?)'), false);
+  assert.deepEqual(
+    result.entries.map((row) => ({ ...row })),
+    [{ text: `${first}\n${second}`, kind: null }]
   );
 });
 

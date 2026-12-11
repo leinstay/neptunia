@@ -68,6 +68,7 @@ import { hasRequiredLabels } from './behavior/prompt.ts';
 import { createRecall } from './behavior/recall-run.ts';
 import { createInnerLife, innerSettings } from './behavior/inner.ts';
 import { createDiary } from './behavior/diary.ts';
+import { createDiaryCalls } from './behavior/diary-calls.ts';
 import { createMirrors, guardMirrorPort } from './behavior/mirror.ts';
 import { createImageFetcher } from './media/fetch-image.ts';
 import { openImageStaging } from './media/staging.ts';
@@ -837,7 +838,8 @@ async function buildCore(
     );
   // The persona's interface (src/interface/port.js): every effect of their replies goes through it,
   // after the skill gateway (src/tools/gateway.ts) let the call pass. It is the guarded port: a send to a diary
-  // mirror's place goes nowhere (`diary-mirror`); only the mirrors' publisher below holds the link's own adapter.
+  // mirror's place goes nowhere (`diary-mirror`); only the mirrors' publisher below holds the link's own adapter, and
+  // a post of the persona that names such a place is a diary entry it sends (`diaryCalls`).
   // Their replies in the command line chat (`iface: 'cli'`) go to the open chat, every other effect to the served
   // interface; with no chat open a text reply there is kept for the chat, and a history read there answers the stored
   // lines alone.
@@ -860,6 +862,15 @@ async function buildCore(
     return link === null || link.current().isClosed() ? null : link.adapter;
   };
   const mirrors = createMirrors({ memoryDb, port: mirrorPort, now: Date.now, dataDir, config: () => hot.config });
+  // The diary entries the persona writes by a post to a mirror's place (src/behavior/diary-calls.ts): stored at the
+  // call, published when the turn ends.
+  const diaryCalls = createDiaryCalls({
+    store,
+    mirrors,
+    config: (): unknown => hot.config,
+    now: Date.now,
+    newId: () => `diary:${randomUUID()}`,
+  });
 
   // The core's reads of the interface: each answers its body or null, and a block that needs one is left out when it is null.
   const reads = createReads(iface, log, (id) =>
@@ -996,6 +1007,7 @@ async function buildCore(
   const personLinks = createPersonLinks({ hot, memoryDb, port: iface, now: clock });
   const turns = createTurnRunner({
     personLinks,
+    diaryCalls,
     // The persona's eyes on a picture they drew: a posted one through its attachment, cached under the place their chat window
     // reads (the top of the chat's tree), a staged one from its bytes alone.
     describePicture: (picture) =>
@@ -1187,6 +1199,8 @@ async function buildCore(
     memoryDb,
   });
   turns.setOnTurnEnd((end) => {
+    // The diary entries the turn wrote by its posts to a mirror go out, and the publisher's hold ends.
+    for (const turnId of end.turnIds) void diaryCalls.closeTurn(turnId);
     missed.onTurnEnd(end);
     // `neptunia -p` with text ends when the turn over its line ends.
     intake.turnEnded(end);
@@ -1289,6 +1303,8 @@ async function buildCore(
     port: iface,
     // /nep task: the persona's errands.
     errands,
+    // A post to a diary mirror's place is kept as a diary entry.
+    diaryCalls,
     // /nep task intent: the persona's intentions.
     intentions,
     // /nep task inner: the inner life's kill switch and status.

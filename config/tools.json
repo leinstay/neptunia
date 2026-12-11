@@ -159,7 +159,7 @@
   },
   "message.create": {
     "title": "Post a message",
-    "whenToUse": "Posts a message of yours in another place, or a message that carries something. Without place it posts here. The result says if it went out.\nUSE FOR: a post in a place other than this chat, a file an errand or a skill brought back, a GIF of your library, a repost of an attachment of one of your own earlier messages.\nRULES:\n- One file, GIF or repost per post. They do not combine.",
+    "whenToUse": "Posts a message of yours in another place, or a message that carries something. Without place it posts here. The result says if it went out.\nUSE FOR: a post in a place other than this chat, a file an errand or a skill brought back, a GIF of your library, a repost of an attachment of one of your own earlier messages.\nRULES:\n- One file, GIF or repost per post. They do not combine.\n- A post that names the place your diary is copied to is kept as a diary entry.",
     "whenNotToUse": "DO NOT USE FOR (use these instead):\n- A plain message in this chat -> a <msg>",
     "args": {
       "media": "#N or link of one of your own messages. Reposts its attachment as a file.",

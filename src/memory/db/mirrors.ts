@@ -90,8 +90,13 @@ export function diaryChatIds(memoryDb: unknown): Set<string> {
   return readMirrors(memoryDb, (db) => new Set(diaryPlaces(db).map((place) => place.chatId)), new Set<string>());
 }
 
+/** The place of the enabled diary mirror on `chatId` of `iface` in `memoryDb`, or null when the chat is no mirror. */
+export function mirrorPlaceAt(memoryDb: unknown, iface: unknown, chatId: unknown): DiaryPlace | null {
+  const here = (place: DiaryPlace): boolean => place.iface === iface && place.chatId === String(chatId);
+  return readMirrors(memoryDb, (db) => mirrorPlaces(db).find(here) ?? null, null);
+}
+
 /** Whether `chatId` of `iface` is the place of an enabled diary mirror in `memoryDb`. */
 export function isMirrorPlace(memoryDb: unknown, iface: unknown, chatId: unknown): boolean {
-  const here = (place: DiaryPlace): boolean => place.iface === iface && place.chatId === String(chatId);
-  return readMirrors(memoryDb, (db) => mirrorPlaces(db).some(here), false);
+  return mirrorPlaceAt(memoryDb, iface, chatId) !== null;
 }

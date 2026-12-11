@@ -16,7 +16,17 @@ import { formatNow } from '../format.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { objOf } from '../tools/types.ts';
+import { personOfMember } from '../memory/addresses.ts';
+import { SELF_PERSON } from '../memory/db/ids.ts';
 import type { GeneratedPicture } from '../llm/images.ts';
+
+/**
+ * The people a picture the persona drew shows, as person ids: the persona when `self`, then the person of each account
+ * of `accounts` the store links to one.
+ */
+export function depictedBy(store: unknown, self: boolean, accounts: ReadonlyArray<string>): Array<string> {
+  return [...(self ? [SELF_PERSON] : []), ...accounts.flatMap((id) => personOfMember(store, id) ?? [])];
+}
 
 /** What a caller hands over of the live state: the config and the prompt files, each read at the moment of use. */
 type DrawHot = { config: unknown; prompts: object };

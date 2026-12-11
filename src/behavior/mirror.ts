@@ -26,12 +26,14 @@
 // queued before a narrowing ends `failed` with `audience-excluded`.
 //
 // The reads of the mirrors (`mirrorPlaces`, `diaryPlaces`, `isMirrorPlace`, `diaryChatIds`) live with the memory
-// database (src/memory/db/mirrors.ts) and are passed on from here to the behaviour modules. The persona does not write
-// in a mirror place, which only copies the diary: posts and edits there are refused at the call with the code
+// database (src/memory/db/mirrors.ts) and are passed on from here to the behaviour modules. Nothing of the persona
+// reaches a mirror place past the diary: posts and edits there are refused at the call with the code
 // `diary-mirror` (src/tools/operations/shared.ts#postingRef), `guardMirrorPort` is the core's outbound port, which
 // refuses every other send there with the same code, and the message handler opens no turn for an event there
-// (src/behavior/pipeline.js). The owner's commands read and change the mirrors through src/behavior/mirror-desk.ts.
-// Logs carry counts and codes, never a text.
+// (src/behavior/pipeline.js). A post that names the place is stored as an entry of the diary
+// (src/behavior/diary-calls.ts), which this publisher sends like any other.
+// The owner's commands read and change the mirrors through src/behavior/mirror-desk.ts. Logs carry counts and codes,
+// never a text.
 
 import { diaryPublicationRefusal } from '../tools/publication.ts';
 import type { PublicationBoundary } from '../tools/publication.ts';
@@ -64,8 +66,20 @@ export type EntryPicture = { buffer: Uint8Array; mediaType: string; made?: 'self
 /** The voice message of an entry: the ogg file, its length, its waveform and the text as voiced. */
 export type EntryVoice = { ogg: Uint8Array; durationSecs: number; waveform: string; text: string };
 
-/** A file one of the persona's messages carries (an errand's file, a picture they repost): its name, bytes and type. */
-export type EntryFile = { message: number; name: string; data: Uint8Array; contentType: string | null };
+/**
+ * A file one of the persona's messages carries (an errand's file, a picture they repost or drew, a voice message): its
+ * name, bytes and type. A voice message has its length, its waveform and the text as voiced, and a picture the persona
+ * drew the marks of an `EntryPicture`.
+ */
+export type EntryFile = {
+  message: number;
+  name: string;
+  data: Uint8Array;
+  contentType: string | null;
+  voice?: { durationSecs: number; waveform: string; text: string };
+  made?: 'self';
+  depicts?: ReadonlyArray<string>;
+};
 
 /**
  * A diary entry as it is published: its `diary` row's id, the persona's messages as they are sent, the pictures and the
@@ -79,6 +93,8 @@ export type DiaryEntry = {
   voice?: EntryVoice | null;
   /** The files the messages carry, each with the index of its message in `messages`. */
   files?: ReadonlyArray<EntryFile>;
+  /** The message of the mirror's place each message answers, by the index of the message; null for none. */
+  replies?: ReadonlyArray<string | null>;
   /** The bytes of one message of pictures (`diary.set.maxMessageBytes` when the entry was recorded). */
   maxMessageBytes?: number;
 };
@@ -199,9 +215,14 @@ export function pictureAttachments(chunk: ReadonlyArray<EntryPicture>): Array<At
   }));
 }
 
-/** The upload of a file one of the persona's messages carries, under its own name. */
-function fileAttachment(file: EntryFile): Attachment {
-  return { name: file.name, data: file.data, ...(file.contentType ? { contentType: file.contentType } : {}) };
+/** The upload of a file one of the persona's messages carries, under its own name; a voice message with its length and waveform. */
+function fileAttachment({ name, data, contentType, voice }: EntryFile): Attachment {
+  return {
+    name,
+    data,
+    ...(contentType ? { contentType } : {}),
+    ...(voice ? { voice: { durationSecs: voice.durationSecs, waveform: voice.waveform } } : {}),
+  };
 }
 
 /** The one file of a voice message: an ogg named by `at` (ms since the epoch), with its length and waveform. */
@@ -224,12 +245,13 @@ export type EntrySegment = { content: Content; items: Array<number> };
 
 /**
  * The segments of `entry` in their order: the voice message, the messages one by one, then the pictures in messages of
- * files split by `chunkPictures` over `maxMessageBytes` and the port's `maxFiles`.
+ * files split by `chunkPictures` over `maxMessageBytes` and the port's `maxFiles`. A message that answers one of `chat`
+ * carries the reply.
  */
 export function entryPlan(
   port: MirrorPort,
   entry: DiaryEntry,
-  { maxMessageBytes, now }: { maxMessageBytes: number; now: () => number }
+  { maxMessageBytes, now, chat }: { maxMessageBytes: number; now: () => number; chat: ChatRef }
 ): Array<EntrySegment> {
   // Each send with the entry's files it carries, numbered as the entry keeps them: the pictures, then the voice.
   const pictures = entry.pictures ?? [];
@@ -241,9 +263,11 @@ export function entryPlan(
   const files = (entry.files ?? []).map((file, index) => ({ file, item: filesFrom + index }));
   entry.messages.forEach((text, index) => {
     const own = files.filter(({ file }) => file.message === index);
+    const answered = entry.replies?.[index] ?? null;
     const content: Content = {
       text,
       ...(own.length > 0 ? { attachments: own.map(({ file }) => fileAttachment(file)) } : {}),
+      ...(answered ? { replyTo: { ...chat, messageId: answered } } : {}),
     };
     sends.push({ content, items: own.map(({ item }) => item) });
   });
@@ -389,7 +413,7 @@ type MediaItem = {
 };
 
 /** The marks the `media` row of a picture the persona drew keeps (src/memory/db/media-store.ts#marksOf), or null. */
-function marksExtra(picture: EntryPicture): Row | null {
+function marksExtra(picture: Pick<EntryPicture, 'made' | 'depicts'>): Row | null {
   if (picture.made !== 'self') return null;
   const depicts = [...(picture.depicts ?? [])];
   return { made: picture.made, ...(depicts.length > 0 ? { depicts } : {}) };
@@ -409,7 +433,10 @@ function mediaItems(entry: DiaryEntry): Array<MediaItem> {
     ...(entry.files ?? []).map((file) => ({
       data: file.data,
       mime: file.contentType ?? 'application/octet-stream',
-      extra: { file: { message: file.message, name: file.name } },
+      extra: {
+        file: { message: file.message, name: file.name },
+        ...(file.voice ? { voice: true, ...voiceExtra(file.voice) } : marksExtra(file)),
+      },
     })),
   ];
 }
@@ -419,7 +446,7 @@ function mediaItems(entry: DiaryEntry): Array<MediaItem> {
  * memory keeps as the item's text form (src/memory/db/media-store.ts#writeEntryFiles), and the marks of a message the
  * persona spoke.
  */
-function voiceExtra(voice: EntryVoice): Row {
+function voiceExtra(voice: Omit<EntryVoice, 'ogg'>): Row {
   return {
     made: 'self',
     depicts: [SELF_PERSON],
@@ -603,7 +630,8 @@ export function createMirrors({
     if (missing) return hold(publication, place, 'incomplete', 'media-missing', paced);
     const diary = (config() as { diary?: unknown } | null)?.diary ?? null;
     const maxMessageBytes = entry.maxMessageBytes ?? setSettings(diary).maxMessageBytes;
-    const plan = entryPlan(connected, entry, { maxMessageBytes, now });
+    const chat = { iface: place.iface, chatId: place.chatId };
+    const plan = entryPlan(connected, entry, { maxMessageBytes, now, chat });
     const claimant = nextClaimant();
     const claim = (await write({
       op: 'claim',

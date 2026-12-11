@@ -8,6 +8,7 @@
 
 import { SpeechError } from '../../speech/index.ts';
 import { voiceAttachment } from '../../behavior/mirror.ts';
+import { entryPort } from '../../behavior/diary-calls.ts';
 import { messageRefOf, postingChat } from './shared.ts';
 import { defineOp, perEnv, invalid } from './registry.ts';
 import { CODE } from '../codes.ts';
@@ -123,6 +124,8 @@ const handlers = perEnv((env) => {
       chatId: target,
       context,
       need: 'attach',
+      // A voice message that names a diary mirror's place is written as a diary entry.
+      entry: env.diaryCalls !== null,
     });
 
     let spoken;
@@ -136,8 +139,12 @@ const handlers = perEnv((env) => {
     if (spoken.made === null) return spoken.unavailable;
     const made = spoken.made;
 
-    // A wake turn's voice message is held for its end (src/tools/send-hold.ts).
-    const sent = await heldPort(port, context).send(
+    // A wake turn's voice message is held for its end (src/tools/send-hold.ts). One for a diary mirror's place is kept
+    // as a message of a diary entry, with the text as voiced as its words.
+    const posting = entryPort(heldPort(port, context), { calls: env.diaryCalls, store: env.store }, context, {
+      words: made.voiced,
+    });
+    const sent = await posting.send(
       { iface: port.iface, chatId: postTo },
       {
         attachments: [

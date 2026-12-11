@@ -4,6 +4,8 @@
 // templates, so the links below are the ones it would hand out.
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { channel, IFACE, message, ROOT as POSTING_NEEDS_ROOT, rig, type Rig } from '../../../fixtures/reads-rig.ts';
 import {
   messageRefOf,
@@ -14,6 +16,7 @@ import {
 } from '../../../../src/tools/operations/shared.ts';
 import { createFakeAdapter } from '../../../../scripts/lib/fake.ts';
 import { buildProfileSummary, createAdmin, setPath, unsetPath } from '../../../../src/admin.ts';
+import type { DiaryCalls } from '../../../../src/behavior/diary-calls.ts';
 import { guardMirrorPort } from '../../../../src/behavior/mirror.ts';
 import { createTurnRunner } from '../../../../src/behavior/turn.ts';
 import { createReads } from '../../../../src/interface/reads.ts';
@@ -38,7 +41,16 @@ import {
 import { openTestMemory } from '../../../fixtures/memory-db/service.ts';
 import { type ServiceRun, serviceTurn, serviceWake, serviceWorld, TURN_NOW } from '../../../fixtures/service-turn.ts';
 import { call, toolAnswer } from '../../../fixtures/tool-answers.ts';
-import { DISCORD, fakeStore, hotWith, personaGrants, rawMessage, sequenceLlm } from '../../../fixtures/turn-harness.ts';
+import {
+  DISCORD,
+  contentText,
+  fakeStore,
+  hotWith,
+  personaGrants,
+  rawMessage,
+  sequenceLlm,
+} from '../../../fixtures/turn-harness.ts';
+import { labels } from '../../../fixtures/labels.ts';
 import { freshWorld, type Fake as PlaceNamesInterfacesFake, useIface, world } from '../../../fixtures/turn-world.ts';
 
 const ROOT_LINK = 'https://discord.com/channels/g1/c42/m77';
@@ -240,7 +252,28 @@ async function root({ enabled = true }: { enabled?: boolean } = {}) {
   /** Every send that reached the interface to `chatId`. */
   const sendsTo = (chatId: string) =>
     adapter.calls.filter((entry) => entry.op === 'send' && (entry.args[0] as { chatId?: string }).chatId === chatId);
-  return { memory, adapter, reads, port, sendsTo };
+  // The posts handed to the diary as messages of an entry: the chat of the mirror each names, its text, its files, the
+  // message it answers and the words memory keeps for it.
+  const entries: Array<Record<string, unknown>> = [];
+  const keys = new Set<string | null>();
+  const diaryCalls: DiaryCalls = {
+    add: ({ key, place, text, files, replyTo, words }) => {
+      keys.add(key);
+      const kept = files.map((file) => `${file.name}:${file.data.length}:${file.contentType}`);
+      entries.push({ chatId: place.chatId, text, files: kept, replyTo, ...(words === undefined ? {} : { words }) });
+      return Promise.resolve();
+    },
+    closeTurn: () => Promise.resolve(),
+    holds: (key) => keys.has(key),
+  };
+  // The file of an errand, three bytes on disk, as `file:t1/piece.mp3` names it.
+  const piece = join(memory.dataDir, 'piece.mp3');
+  writeFileSync(piece, new Uint8Array([1, 2, 3]));
+  const errands = {
+    fileOf: ({ handle }: { handle: string }) =>
+      handle === 'file:t1/piece.mp3' ? { path: piece, name: 'piece.mp3', contentType: 'audio/mpeg' } : null,
+  };
+  return { memory, adapter, reads, port, sendsTo, entries, diaryCalls, errands };
 }
 
 type Root = Awaited<ReturnType<typeof root>>;
@@ -297,6 +330,8 @@ async function turnIn(
     reads: core.reads,
     images,
     speech,
+    diaryCalls: core.diaryCalls,
+    errands: core.errands,
   });
   const turns = createTurnRunner({
     hot,
@@ -316,6 +351,10 @@ async function turnIn(
     speech,
     skills: skillRegistry(),
     journal: null,
+    // The turn checks a call's file handle against the errands before the operation reads the file.
+    errands: { ...core.errands, budget: () => null },
+    // The picture of a turn is drawn in the turn, which hands a post to a mirror to the diary as the operations do.
+    diaryCalls: core.diaryCalls,
     runOp: admin.runSkillOp,
     runOwnOp: admin.runOwnSkillOp,
     runInitiativeOp: admin.runInitiativeSkillOp,
@@ -378,27 +417,87 @@ const intentionWake = {
 
 // ---- a send aimed at a mirror place -----------------------------------------------------------------------------
 
-test('a message, a picture and a voice from an ordinary turn elsewhere are refused diary-mirror', async () => {
+test('a message that names a mirror place from a turn elsewhere is handed to the diary and reaches no interface', async () => {
+  // Catches: a post to a mirror sent past the diary, and one still refused although it names its place.
   const core = await root();
   const logs = await turnIn(core, {
     here: 'c1',
     answers: [
       toolAnswer('', [
         call('message.create', { place: '#journal', text: 'από εδώ' }),
-        call('draw.create', { people: [], place: '#journal', text: 'a pier' }),
-        call('voice.say', { place: '#journal', text: 'από εδώ' }),
+        call('message.create', { place: '#journal', text: 'με ήχο', file: 'file:t1/piece.mp3' }),
       ]),
       '<skip/>',
     ],
   });
-  assert.deepEqual(core.sendsTo(MIRROR), [], 'nothing reaches the interface there');
-  // The posting check refuses a post there before any send or any picture is made
-  // (src/tools/operations/shared.ts#postingRef), a refusal with the status `denied`.
-  assert.deepEqual(calledOf(logs), [
-    'message.create:denied/diary-mirror',
-    'draw.create:denied/diary-mirror',
-    'voice.say:denied/diary-mirror',
+  assert.deepEqual(calledOf(logs), ['message.create:ok', 'message.create:ok']);
+  assert.deepEqual(core.entries, [
+    { chatId: MIRROR, text: 'από εδώ', files: [], replyTo: null },
+    { chatId: MIRROR, text: 'με ήχο', files: ['piece.mp3:3:audio/mpeg'], replyTo: null },
   ]);
+  assert.deepEqual(core.sendsTo(MIRROR), [], 'nothing reaches the interface there');
+});
+
+test('a picture and a voice message that name a mirror place are handed to the diary and reach no interface', async () => {
+  // Catches: a picture or a voice message sent past the diary, one kept with no words for memory to hold, and a result
+  // that tells the persona of a sent message when the diary kept an entry.
+  const core = await root();
+  const llm = sequenceLlm([
+    toolAnswer('', [
+      call('draw.create', { people: [], place: '#journal', text: 'a pier' }),
+      call('voice.say', { place: '#journal', text: 'από εδώ' }),
+    ]),
+    '<skip/>',
+  ]);
+  const logs = await turnIn(core, { here: 'c1', answers: [], llm });
+  const { entryKept } = labels.tools.result;
+  const results = (llm.calls[1] ?? []).filter((message) => message.role === 'tool');
+  assert.deepEqual(
+    results.map((message) => contentText(message.content).includes(entryKept)),
+    [true, true]
+  );
+  assert.deepEqual(core.sendsTo(MIRROR), [], 'nothing reaches the interface there');
+  // The expectation was two `diary-mirror` refusals: a picture and a voice message that name a mirror's place are
+  // messages of a diary entry, each a file with no text, with the scene and the text as voiced for memory.
+  assert.deepEqual(calledOf(logs), ['draw.create:ok', 'voice.say:ok']);
+  const [picture, voice] = core.entries;
+  assert.deepEqual(picture, {
+    chatId: MIRROR,
+    text: '',
+    files: ['image.png:3:image/png'],
+    replyTo: null,
+    words: 'a pier',
+  });
+  // The name of a voice file holds the time it was made at.
+  assert.deepEqual(
+    { ...voice, files: (voice?.files as Array<string>).map((file) => file.replace(/^[^:]+/, 'voice')) },
+    { chatId: MIRROR, text: '', files: ['voice:3:audio/ogg'], replyTo: null, words: 'από εδώ' }
+  );
+  assert.equal(core.entries.length, 2);
+});
+
+test('a reply to a message in a mirror place and a message with a GIF there are handed to the diary', async () => {
+  // Catches: a reply kept without the message it answers, and a GIF dropped from an entry or sent past the diary.
+  const core = await root();
+  const logs = await turnIn(core, {
+    here: 'c1',
+    answers: [
+      toolAnswer('', [
+        call('message.create', { place: '#journal', reply: `m-${MIRROR}`, text: 'από εδώ' }),
+        call('message.create', { place: '#journal', gif: 'g1', text: 'από εδώ' }),
+      ]),
+      '<skip/>',
+    ],
+  });
+  // The expectation was two refusals: a reply and a GIF are parts of a diary entry, the reply with the message it
+  // answers and the GIF as the message after its text, as in any chat.
+  assert.deepEqual(calledOf(logs), ['message.create:ok', 'message.create:ok']);
+  assert.deepEqual(core.entries, [
+    { chatId: MIRROR, text: 'από εδώ', files: [], replyTo: `m-${MIRROR}` },
+    { chatId: MIRROR, text: 'από εδώ', files: [], replyTo: null },
+    { chatId: MIRROR, text: 'https://media.example/g1.gif', files: [], replyTo: null },
+  ]);
+  assert.deepEqual(core.sendsTo(MIRROR), [], 'nothing reaches the interface there');
 });
 
 test("the persona's message and GIF in an intention turn that runs in a mirror place are refused diary-mirror", async () => {
@@ -425,16 +524,28 @@ test("the persona's message in a live intention turn in a mirror place is refuse
   assert.deepEqual(hold.sends, [], 'no delivery waits for the wake to complete');
 });
 
-test('a message aimed at a mirror place from a live intention turn elsewhere is refused diary-mirror and held nowhere', async () => {
+test('a message that names a mirror place from a live intention turn elsewhere is handed to the diary and held nowhere', async () => {
   const core = await root();
   const hold = createSendHold();
   const logs = await turnIn(core, {
     here: 'c1',
     wake: { ...intentionWake, placeId: 'c1', intentions: [{ ...intentionWake.intentions[0], placeId: 'c1' }] },
     hold,
-    answers: [toolAnswer('', [call('message.create', { place: '#journal', text: 'από εδώ' })]), '<skip/>'],
+    answers: [
+      toolAnswer('', [
+        call('message.create', { place: '#journal', text: 'από εδώ' }),
+        call('voice.say', { place: '#journal', text: 'φωνή' }),
+      ]),
+      '<skip/>',
+    ],
   });
-  assert.deepEqual(calledOf(logs), ['message.create:denied/diary-mirror']);
+  // The expectation was a `diary-mirror` refusal: a post that names a mirror's place is a diary entry, which the
+  // mirrors' publisher sends, so the call works and the wake's hold still keeps nothing of it.
+  assert.deepEqual(calledOf(logs), ['message.create:ok', 'voice.say:ok']);
+  assert.deepEqual(
+    core.entries.map((entry) => entry.text || entry.words),
+    ['από εδώ', 'φωνή']
+  );
   assert.deepEqual(hold.sends, [], 'no delivery waits for the wake to complete');
 });
 

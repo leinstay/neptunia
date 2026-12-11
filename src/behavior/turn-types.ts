@@ -16,6 +16,7 @@ import type { FactsApi } from './inner.ts';
 import type { ReportedTurn } from './turn.ts';
 import type { DescribePicture } from '../turn/draw-gif.ts';
 import type { PersonLinks } from '../interface/person-link.ts';
+import type { DiaryCalls } from './diary-calls.ts';
 
 export type CreateTurnRunnerInput = {
   /** The event loop watch's `track` (src/loop-watch.ts); the stages of the request phase are named operations. */
@@ -78,6 +79,8 @@ export type CreateTurnRunnerInput = {
   reactors?: Untyped;
   errands?: Untyped;
   mirrors?: Untyped;
+  /** The entries of the persona's posts to a diary mirror (src/behavior/diary-calls.ts). */
+  diaryCalls?: DiaryCalls | null;
   intentions?: Untyped;
   places?: Untyped;
   wakeHandled?: ((wakeId: string) => boolean) | null;
@@ -135,5 +138,6 @@ export type TrackedParams = TurnParams & {
     reasons: Array<string>;
     factsShown: Array<string> | null;
     info: Draft['info'] | null;
+    turnIds: Array<string>;
   };
 };

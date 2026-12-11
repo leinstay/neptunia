@@ -1,7 +1,7 @@
 // A diary entry as memory holds it, for a publication that goes out after the turn that wrote it: the messages as first
 // sent (the publication's `delivery`, else the `diary` row's `send`, else the rendered text as one message) and its
 // `media` rows with their files under the data directory, in their numbering: the pictures with their marks, the voice file
-// and the files of the messages. A file that cannot be read makes the entry `missing`: the publisher posts nothing of it, since a
+// and the files of the messages, and the messages its messages answer (the row's `send.replies`). A file that cannot be read makes the entry `missing`: the publisher posts nothing of it, since a
 // partial post could not be completed later.
 
 import { entryMedia } from '../memory/db/media-store.ts';
@@ -36,6 +36,14 @@ function marksOf(extra: Row): Pick<EntryPicture, 'made' | 'depicts'> {
   return { made: 'self', ...(depicts.length > 0 ? { depicts } : {}) };
 }
 
+/** The length and the waveform an audio `media` row keeps of a voice message. */
+function voiceOf(extra: Row): { durationSecs: number; waveform: string } {
+  return {
+    durationSecs: typeof extra.durationSec === 'number' ? extra.durationSec : 0,
+    waveform: typeof extra.waveform === 'string' ? extra.waveform : '',
+  };
+}
+
 /** What a stored entry comes to: the entry, whether a file of it is gone, and whether it has any content yet. */
 export type StoredEntry = { entry: DiaryEntry; missing: boolean; hasContent: boolean };
 
@@ -63,16 +71,11 @@ function storedMedia(
     const own = extra.file as { message?: unknown; name?: unknown } | undefined;
     if (own && typeof own.message === 'number') {
       const name = typeof own.name === 'string' ? own.name : 'file';
-      files.push({ message: own.message, name, data: buffer, contentType: mime });
-    } else if (mime.startsWith('audio/')) {
-      const durationSecs = typeof extra.durationSec === 'number' ? extra.durationSec : 0;
-      voice = {
-        ogg: buffer,
-        durationSecs,
-        waveform: typeof extra.waveform === 'string' ? extra.waveform : '',
-        text: voiced,
-      };
-    } else pictures.push({ buffer, mediaType: mime, ...marksOf(extra) });
+      // A voice message among the files keeps its length and waveform; its text as voiced lives in memory alone.
+      const spoken = extra.voice === true ? { voice: { ...voiceOf(extra), text: '' } } : marksOf(extra);
+      files.push({ message: own.message, name, data: buffer, contentType: mime, ...spoken });
+    } else if (mime.startsWith('audio/')) voice = { ogg: buffer, ...voiceOf(extra), text: voiced };
+    else pictures.push({ buffer, mediaType: mime, ...marksOf(extra) });
   }
   return { pictures, files, voice, missing };
 }
@@ -81,7 +84,7 @@ function storedMedia(
 export function storedEntry(db: Db, publication: Publication, dataDir: string | null): StoredEntry {
   const row = db.prepare('SELECT extra FROM diary WHERE id = ?').get(publication.row_id);
   const metadata = diaryMetadataOf(row?.extra);
-  const send = metadata.send as { messages?: unknown; maxMessageBytes?: unknown } | undefined;
+  const send = metadata.send as { messages?: unknown; maxMessageBytes?: unknown; replies?: unknown } | undefined;
   const delivered = deliveryOf(publication);
   const given = Array.isArray(send?.messages) ? (send.messages as Array<string>) : null;
   const messages = delivered.messages ?? given ?? [publication.rendered ?? ''];
@@ -104,6 +107,7 @@ export function storedEntry(db: Db, publication: Publication, dataDir: string | 
       ...(pictures.length > 0 ? { pictures } : {}),
       ...(voice ? { voice } : {}),
       ...(files.length > 0 ? { files } : {}),
+      ...(Array.isArray(send?.replies) ? { replies: send.replies as Array<string | null> } : {}),
     },
     missing,
     hasContent: delivered.messages !== undefined || given !== null || publication.rendered !== null,

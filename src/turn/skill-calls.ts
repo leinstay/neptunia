@@ -100,6 +100,8 @@ export type SkillCallsContext = {
   images: GateContext['images'] | undefined;
   speech: GateContext['speech'] | null;
   errands: CallsErrands;
+  /** The diary entries of the persona's posts to a mirror (src/behavior/diary-calls.ts); null when the core has none. */
+  diaryCalls?: { holds: (key: string) => boolean } | null;
   runOp: RunOperation | null;
   runOwnOp: RunOperation | null;
   runInitiativeOp: RunOperation | null;
@@ -409,6 +411,7 @@ export function createSkillCalls(ctx: SkillCallsContext): SkillCalls {
     images,
     speech,
     errands,
+    diaryCalls = null,
     runOp,
     runOwnOp,
     runInitiativeOp,
@@ -796,6 +799,16 @@ export function createSkillCalls(ctx: SkillCallsContext): SkillCalls {
     return typeof worded === 'string' ? worded : '';
   }
 
+  /**
+   * `result` of the call under `key` as the persona reads it. A post the diary keeps as a message of an entry answers
+   * `labels.tools.result.entryKept`, read now, in place of a sent message, beside what else the call answered.
+   */
+  function entryWorded(result: CallAnswer, key: string | null | undefined): CallAnswer {
+    if (result.status !== 'ok' || !key || !diaryCalls?.holds(key)) return result;
+    const worded = objOf(objOf(objOf(hot.prompts?.labels).tools).result).entryKept;
+    return { ...result, data: { ...result.data, text: typeof worded === 'string' ? worded : '' } };
+  }
+
   /** `labels.tools.result.heldUntilEnd`, read now: a held post goes out when the wake's turn ends. */
   function heldUntilEnd(): string {
     const worded = objOf(objOf(objOf(hot.prompts?.labels).tools).result).heldUntilEnd;
@@ -1023,7 +1036,7 @@ export function createSkillCalls(ctx: SkillCallsContext): SkillCalls {
         if (result.status === 'ok' && inner?.hold && key && inner.hold.countUnder(key) > 0) {
           inner.hold.note(key, heldNoteOf(skill, resolvedCall, { dmChat, rendered, handles: draft?.handles ?? null }));
           result = { status: 'ok', code: CODE.HELD, data: { text: heldUntilEnd() } };
-        }
+        } else result = entryWorded(result, key);
       }
     }
     if (inner && draft) {

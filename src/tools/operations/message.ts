@@ -18,6 +18,9 @@
 // than the interface takes (`attachment-too-large`) or unreadable (`file-unreadable`). It may also
 // carry one GIF of the persona's library (`gif`, a handle), posted after the text or alone, counted like a
 // reply's `<gif>` (`unknown-gif`, refused before anything is posted).
+// A post to the place of a diary mirror reaches no interface: its port hands each send to the diary as a message of an
+// entry (src/behavior/diary-calls.ts#entryPort), with its file, its reply and its GIF, and the mirrors' publisher sends
+// the entry when the turn ends.
 // Instead of either, it may repost a picture of one of the persona's OWN earlier messages (`media`, a message id or
 // link, `item` picking one of several attachments): the message is fetched, its attachment downloaded and
 // uploaded as a real file (never a link). Refused: another's message (`not-own-message`), an unknown or
@@ -40,6 +43,7 @@ import { ifaceOfChat } from '../../interface/cli-chat.ts';
 import type { Reads } from '../../interface/reads.ts';
 import type { Env } from './env.ts';
 import { chatsOfMessage } from '../../memory/db/message-families.ts';
+import { entryPort } from '../../behavior/diary-calls.ts';
 import type { MemoryDbService } from '../../memory/db/service.ts';
 
 /**
@@ -83,7 +87,9 @@ function postTarget(
   reply: boolean
 ): Promise<ChatRef> {
   const need = reply ? 'reply' : 'send';
-  return postingRef({ reads: env.reads, store: env.store, iface: p.iface, chatId: placeId, context, need });
+  // A post that names a diary mirror's place is written as a diary entry.
+  const entry = env.diaryCalls !== null;
+  return postingRef({ reads: env.reads, store: env.store, iface: p.iface, chatId: placeId, context, need, entry });
 }
 
 /**
@@ -104,9 +110,13 @@ function keyedPort(real: Adapter, context: OpContext): Adapter {
   return keyed;
 }
 
-/** The port of the persona's post: `real` bound to the turn's boundary, held for a wake turn's end (src/tools/send-hold.ts), keyed. */
-function postPort(real: Adapter, context: OpContext): Adapter {
-  return keyedPort(heldPort(bindPublicationPort(real, context.publicationBoundary), context), context);
+/**
+ * The port of the persona's post: `real` bound to the turn's boundary, held for a wake turn's end
+ * (src/tools/send-hold.ts), keyed, and a send to a diary mirror's place kept as a message of a diary entry.
+ */
+function postPort(env: Env, real: Adapter, context: OpContext): Adapter {
+  const keyed = keyedPort(heldPort(bindPublicationPort(real, context.publicationBoundary), context), context);
+  return entryPort(keyed, { calls: env.diaryCalls, store: env.store }, context);
 }
 
 /** How far back `last` looks for the persona's own message: the most messages one history read returns on the platform (100). */
@@ -324,7 +334,7 @@ const handlers = perEnv((env) => {
     assertNotPaused();
     if (context?.actor !== 'persona')
       throw denied("message.create posts only the persona's own words", CODE.OWNER_ONLY);
-    return post(args, context, postPort(requirePort(), context));
+    return post(args, context, postPort(env, requirePort(), context));
   }
 
   /** The port, or an Error naming what is missing. */

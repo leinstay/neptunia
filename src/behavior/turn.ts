@@ -308,6 +308,7 @@ export function createTurnRunner({
   around = null,
   reactors = null,
   errands = null,
+  diaryCalls = null,
   intentions = null,
   // The places view of the inner life (src/behavior/inner.ts#places): `<places>` on an addressed turn with `context.places` on.
   places = null,
@@ -519,6 +520,7 @@ export function createTurnRunner({
   const { drawTool, postGif, pickedInTime } = createDrawGif({
     hot,
     store,
+    diaryCalls,
     dataDir,
     images,
     ifaceReads,
@@ -633,6 +635,7 @@ export function createTurnRunner({
     images,
     speech,
     errands,
+    diaryCalls,
     runOp,
     runOwnOp,
     runInitiativeOp,
