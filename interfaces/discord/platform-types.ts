@@ -105,6 +105,7 @@ export type MessageLike = SnapshotLike & {
   mentions?: {
     users?: Collection<UserLike>;
     members?: Collection<MemberLike>;
+    parsedUsers?: Collection<UserLike>;
     repliedUser?: { id?: string } | null;
   };
   messageSnapshots?: Collection<SnapshotLike>;

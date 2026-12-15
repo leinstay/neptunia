@@ -13,6 +13,7 @@ import { parseSplitAnswer, splitSettings } from '../behavior/split.ts';
 import type { Reads } from '../interface/reads.ts';
 import { railReason, roleRequestOptions } from '../llm/openrouter.ts';
 import { roleModel } from '../llm/roles.ts';
+import { currentIface } from '../memory/db/current-iface.ts';
 import { isIssuedInternalContext } from '../memory/db/scope.ts';
 import type { Context } from '../memory/db/scope.ts';
 import { log } from '../log.ts';
@@ -294,7 +295,7 @@ export function createLookup(ctx: LookupContext): Lookup {
         const members = typeof membersOf === 'function' ? membersOf(placeId) : [];
         const profiles =
           memoryOn && typeof store.listUserProfiles === 'function' ? (store.listUserProfiles() ?? []) : [];
-        built = mentionDirectory({ members, profiles, selfId: selfIdOf() || null });
+        built = mentionDirectory({ members, profiles, selfId: selfIdOf() || null, iface: currentIface() });
       } catch (err) {
         log.warn('turn: directory failed', { placeId, error: err });
         built = [];

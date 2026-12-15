@@ -833,6 +833,25 @@ test("normalizeMessage: mentionedUsers names each mention as the text reads it (
   ]);
 });
 
+test("normalizeMessage: the persona's own line mentions the members its raw text names, though Discord lists none", () => {
+  // Bug: a post goes out with no allowed mentions, so Discord lists none, and the stored line lost whom it named.
+  const [member, other] = ['410000000000000001', '410000000000000002'];
+  const own = {
+    content: `<@${member}> ναι <@!${other}> <@${member}>`,
+    cleanContent: '@Zo\u00eb ναι @bo @Zo\u00eb',
+    guild: { members: { cache: new Map([[member, { displayName: 'Zo\u00eb' }]]) } },
+    mentions: { users: new Map(), parsedUsers: new Map([[other, { username: 'bo' }]]) },
+  };
+  const line = normalizeMessage(rawMessage({ ...own, author: { id: 'self', username: 'me' } }), 'self');
+  assert.deepEqual(line.mentionedAccountIds, [member, other]);
+  assert.deepEqual(line.mentionedUsers, [
+    { id: member, name: 'Zo\u00eb' },
+    { id: other, name: 'bo' },
+  ]);
+  // Someone else's line mentions whom Discord says: a token in a code block names nobody.
+  assert.deepEqual(normalizeMessage(rawMessage(own), 'self').mentionedAccountIds, []);
+});
+
 // --- normalizeMessage: mentionedChannelIds -------------------------------
 // discord.js's cleanContent rewrites <#id> into #name, so the ids are read
 // from the RAW content; the text keeps reading as #name.

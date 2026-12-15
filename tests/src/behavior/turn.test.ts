@@ -801,15 +801,20 @@ test('runTurn: a reply keeps its target and writes the members its text mentions
   assert.equal(firstSent.content, '<@u1> <@u2> ναι');
 });
 
-test('runTurn: only an exact @handle mentions; a name and a handle nobody has stay text, the unknown one logged', async () => {
+// Changed: a name written after `@` mentioned nobody whoever carried it, so a post that used the name in place of the
+// handle named no one. A name that one known member carries mentions them.
+test('runTurn: a <msg> with the name of a known member in place of the handle mentions them; a handle nobody has stays text, logged', async () => {
   const unknown = ['@u0000', '@uzzzz'].find((token) => token !== ALICE && token !== BOB);
   const { result: channel, logs } = await withCapturedLogs(() =>
-    runMentionsTurn(fakeStore(), `<msg>${BOB} @Alice @Bob ${unknown} ναι</msg>`)
+    runMentionsTurn(
+      { ...fakeStore(), listUserProfiles: () => [{ id: 'u1', names: ['Alice'], aliases: [] }] },
+      `<msg>${BOB} @Alice @Nobody ${unknown} ναι</msg>`
+    )
   );
 
   // Changed: content carries no mentions, so the sent text alone shows which handle resolved.
   const firstSent = channel.sent[0];
-  assert.equal(firstSent.content, `<@u2> @Alice @Bob ${unknown} ναι`, 'no name is matched, whoever carries it');
+  assert.equal(firstSent.content, `<@u2> <@u1> @Nobody ${unknown} ναι`);
   assert.deepEqual(
     logs.filter((entry) => entry.msg === 'turn: unknown handle').map((entry) => [entry.channel, entry.count]),
     [['c1', 1]],

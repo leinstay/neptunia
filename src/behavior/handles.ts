@@ -1,11 +1,12 @@
-// Handles: the short token the persona writes to mention someone (`@` + handle), so the model picks the person and the
-// engine never guesses one from a name in their output. A person's handle is computed from the meta-person's id (a few
-// base-36 digits of the id's SHA-256), an account no person holds from its account key, so the same person keeps the
-// same handle on every interface, across turns, restarts and requesters without anything stored; only code maps it back
-// (handleBook). Within one request every handle is unique: on a collision the oldest id keeps the
-// short form and the others take one more digit, and the keys placed first are never moved by those placed after.
-// Channels get handles the same way (`#` + CHANNEL_HANDLE_PREFIX + base-36 digits of the hash of the channel's native
-// id), so a channel the persona names resolves exactly and a made-up name never has to be guessed. Pure.
+// Handles: the short token the persona writes to mention someone (`@` + handle), so the model picks the person. A
+// name in its place counts only when one known member carries it (src/turn/sends.ts#renderPost). A person's handle
+// is computed from the meta-person's id (a few base-36 digits of the id's SHA-256), an account no person holds from
+// its account key, so the same person keeps the same handle on every interface, across turns, restarts and
+// requesters without anything stored; only code maps it back (handleBook). Within one request every handle is
+// unique: on a collision the oldest id keeps the short form and the others take one more digit, and the keys placed
+// first are never moved by those placed after. Channels get handles the same way (`#` + CHANNEL_HANDLE_PREFIX +
+// base-36 digits of the hash of the channel's native id), so a channel the persona names resolves exactly and a
+// made-up name never has to be guessed. Pure.
 
 import { createHash } from 'node:crypto';
 import { oneLine } from '../memory/clamp.ts';

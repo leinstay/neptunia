@@ -71,6 +71,8 @@ const CUSTOM_EMOJI_RE = new RegExp(CUSTOM_EMOJI_MARKUP, 'g');
 const MAX_CHANNEL_MENTIONS = 5;
 // A raw channel mention `<#id>`; the group is the id.
 const CHANNEL_MENTION_RE = new RegExp(`<#(${ID_DIGITS})>`, 'g');
+// A raw member mention `<@id>` or `<@!id>`; the group is the id.
+const MEMBER_MENTION_RE = new RegExp(`<@!?(${ID_DIGITS})>`, 'g');
 // A Discord message link inside a text, optionally in angle brackets (`https://discord.com/channels/<guild>/<channel>/<message>`,
 // the ptb, canary and discordapp hosts too, `@me` for a private chat). Groups: `<`, the link, the channel id, the
 // message id, `>`. Not glued to a word or a path before it, and nothing that continues a URL (a word character,
@@ -452,6 +454,17 @@ function replyPingAccountId(message: MessageLike, mentionedAccountIds: ReadonlyA
   return typed ? null : repliedId;
 }
 
+/**
+ * The members a message mentions, each once: those Discord lists, and on the persona's own line those its raw text
+ * names. A post goes out with no allowed mentions (port.ts#payloadOf), and Discord lists none for it.
+ */
+function mentionedIdsOf(message: MessageLike, self: boolean): Array<string> {
+  const users = message.mentions?.users;
+  const listed = [...(users?.keys?.() ?? [])];
+  const written = self ? Array.from(scalarText(message.content ?? '').matchAll(MEMBER_MENTION_RE), ([, id]) => id) : [];
+  return [...new Set([...listed, ...written])];
+}
+
 /** A message as the rest of the code works with it (see normalizeMessage). */
 export type NormalizedMessage = {
   id: string;
@@ -533,12 +546,16 @@ export function normalizeMessage(
   const guildChannels = guild?.channels?.cache;
   const sourceChannel = sourceChannelId ? guildChannels?.get?.(sourceChannelId) : null;
   const mentionedUserCache = message.mentions?.users;
-  const mentionedAccountIds = [...(mentionedUserCache?.keys?.() ?? [])];
+  const parsedUsers = message.mentions?.parsedUsers;
+  const mentionedAccountIds = mentionedIdsOf(message, message.author.id === selfId);
   // The name `content` reads for each (`@DisplayName`, cleanContent), so the transcript can show their handle instead.
   const mentionedMembers = message.mentions?.members;
   const guildMembers = guild?.members?.cache;
   const mentionedUsers = mentionedAccountIds.flatMap((id) => {
-    const name = displayNameOf(mentionedMembers?.get?.(id) ?? guildMembers?.get?.(id), mentionedUserCache?.get?.(id));
+    const name = displayNameOf(
+      mentionedMembers?.get?.(id) ?? guildMembers?.get?.(id),
+      mentionedUserCache?.get?.(id) ?? parsedUsers?.get?.(id)
+    );
     return typeof name === 'string' && name ? [{ id, name }] : [];
   });
 

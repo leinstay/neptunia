@@ -60,8 +60,8 @@ export function actPhase<TTurn extends ActNeeds>(
   // The highest line number of the request: a memory.search of the turn numbers its quotes on past it.
   draft.handleFloor = Math.max(0, ...idByIndex.keys());
   const lines = history;
-  // With features.mentionHandles on (the request was built with it: `handles`), only the persona's
-  // `@handle` mentions anyone and no name is matched at all.
+  // With features.mentionHandles on (the request was built with it: `handles`), the persona's `@handle` mentions its
+  // person, and an `@name` only through the directory.
   const handles = request.handles ?? null;
   // The request's channel handles: the persona's `#handle` links its channel exactly.
   const channelHandles = request.channelHandles ?? null;
@@ -70,8 +70,8 @@ export function actPhase<TTurn extends ActNeeds>(
       ? storedNames(request.peopleShown, [], (accountId) => store.getUser(accountOf(store, accountId)))
       : [];
   // Behind those, every member of the served place the bot knows (built once, on first use): with handles, the members
-  // whose handle the persona carries from an earlier request (src/behavior/handles.ts#widenHandles); without, their
-  // names.
+  // whose handle the persona carries from an earlier request (src/behavior/handles.ts#widenHandles) and their names;
+  // without, their names alone.
   const directory = turnDirectory({ placeId, memoryOn });
   const linkFor = createLinker({
     linkOf: (chatId, messageId) => messageLinkOf(iface, placeId, chatId, messageId),
