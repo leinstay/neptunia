@@ -231,6 +231,52 @@ test('a handle whose target has an account on the served interface mentions that
   assert.equal(asked, 0);
 });
 
+/** `written` posted where the directory holds `members`, with no handle of the request in it. */
+const renderNamed = (written: string, members: Array<{ id: string; name: string }>): RenderedPost =>
+  renderServed(written, { targets: new Map(), directory: () => members });
+
+test('a name after @ that one member carries mentions that member, in any case', () => {
+  // Bug: the persona wrote the member's name where the handle belongs, and the post named nobody.
+  const post = renderNamed('@whammy, look: https://site.test/@Whammy', [
+    { id: 'm1', name: 'Whammy' },
+    { id: 'm2', name: 'Bo' },
+  ]);
+  assert.equal(post.text, '<@m1>, look: https://site.test/@Whammy');
+  assert.deepEqual(post.accountIds, ['m1']);
+});
+
+test('a name after @ that two members carry stays as the persona wrote it', () => {
+  // Catches: the post mentions whichever member the directory lists first.
+  const post = renderNamed('ask @Ann', [
+    { id: 'm1', name: 'Ann' },
+    { id: 'm2', name: 'ann' },
+  ]);
+  assert.equal(post.text, 'ask @Ann');
+  assert.deepEqual(post.accountIds, []);
+});
+
+test('a name inside a mail address or a longer word mentions nobody', () => {
+  // Catches: `@ann` is matched with a word glued to either side of it.
+  const post = renderNamed('write to bo@ann.test or @anna', [{ id: 'm1', name: 'Ann' }]);
+  assert.equal(post.text, 'write to bo@ann.test or @anna');
+  assert.deepEqual(post.accountIds, []);
+});
+
+test('a name after @ in a post to another interface stays a name', () => {
+  // Catches: the member's id of the turn's interface goes out to an interface that does not know it.
+  const post = sendsOf().renderPost(`ask @${MEMBER_NAME}`, {
+    channel: { id: 'cli:dm:owner', rootId: null, iface: 'cli' },
+    placeId: 'cli:dm:owner',
+    dmChat: true,
+    idByIndex: null,
+    handles: new Map(),
+    destination: 'served',
+    directory: () => [{ id: MEMBER, name: MEMBER_NAME }],
+  });
+  assert.equal(post.text, `ask @${MEMBER_NAME}`);
+  assert.deepEqual(post.accountIds, []);
+});
+
 test('a posted identity of a line in another place of this interface links through the chat its place row holds', () => {
   // Bug: the link took the interface and the chat parsed out of the place ids, so a line in a place with an opaque id
   // went out as a quote, or as a link to a chat that does not exist.

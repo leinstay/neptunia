@@ -19,8 +19,8 @@ export type NamedMember = { name: string; id: string };
 type MentionLine = { self?: boolean; bot?: boolean; authorName?: string | null; authorId?: string };
 
 /**
- * The name matching of features.mentionHandles off (kept for rollback; with it on, renderPost
- * resolves only `@handle`, src/behavior/handles.ts#resolveHandles).
+ * The name matching of a post. With features.mentionHandles on, renderPost resolves every `@handle` first
+ * (src/behavior/handles.ts#resolveHandles) and hands the rest here with `directory` alone.
  * Turn `@nick` written by the model into real mentions for people the request showed: the
  * authors of `history` (the lines shown), then the stored names in `knownNames` (the members
  * whose profile the request showed, the authors of the pulled lines shown). A transcript
@@ -30,7 +30,7 @@ type MentionLine = { self?: boolean; bot?: boolean; authorName?: string | null; 
  * is left exactly as written (src/memory/mentions.ts#outsideUrls).
  * What is left falls back to `directory` (mentionDirectory: every member of the served place
  * the bot knows): matched case-insensitively, longest first, only as a whole name (no letter,
- * digit or underscore right after it); a name one of the request's own sources gives in any
+ * digit or underscore right before the `@` or after the name); a name one of the request's own sources gives in any
  * case keeps that member, any other resolves only when exactly one member carries it, and a
  * name two or more members share stays text.
  * `history` holds normalized lines (`authorName`, `authorId`, `self`, `bot`); `accountIds` are the members pinged
@@ -112,7 +112,7 @@ function resolveFallback(
   if (candidates.length === 0) return part;
   candidates.sort((a, b) => b.length - a.length);
   const escaped = candidates.map((key) => key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const pattern = new RegExp(`(?<!<)@(?:${escaped.join('|')})(?![\\p{L}\\p{N}_])`, 'giu');
+  const pattern = new RegExp(`(?<![<\\p{L}\\p{N}_])@(?:${escaped.join('|')})(?![\\p{L}\\p{N}_])`, 'giu');
   return part.replace(pattern, (match) => {
     const id = fallback.get(match.slice(1).toLowerCase());
     if (!id) return match;
@@ -132,24 +132,39 @@ type DirectoryMember = {
 };
 
 /** A stored profile, as far as the directory reads it. */
-type DirectoryProfile = { id?: Id | null; names?: unknown; aliases?: unknown };
+type DirectoryProfile = { id?: Id | null; names?: unknown; aliases?: unknown; accounts?: unknown };
+
+/**
+ * The id a mention on `iface` takes for the account `profile` describes: its platform id there, null for an account of
+ * another interface. A profile that lists no accounts, and a directory for no named interface, keep the profile's id.
+ */
+function platformIdOf(profile: DirectoryProfile, iface: string | null): Id | null | undefined {
+  const accounts = listOf(profile.accounts).map(objOf);
+  if (iface === null || accounts.length === 0) return profile.id;
+  const own = accounts.find(
+    (account) => account.iface === iface && (account.id === profile.id || account.platformId === profile.id)
+  );
+  return typeof own?.platformId === 'string' ? own.platformId : null;
+}
 
 /**
  * The fallback directory `@name` resolves by after the request's own sources (resolveMentions):
  * every name of every member of the served root the core knows without asking the interface --
  * the member directory (`members`: `{ id, name, bot }` as `membership.changed` reported them, a member's
  * other names too when the record carries them) and the stored profiles (`profiles`: names and aliases,
- * store.listUserProfiles).
+ * store.listUserProfiles), the profiles' accounts on `iface` only.
  * Never the persona (`selfId`).
  */
 export function mentionDirectory({
   members = [],
   profiles = [],
   selfId = null,
+  iface = null,
 }: {
   members?: Iterable<unknown>;
   profiles?: Iterable<unknown>;
   selfId?: string | null;
+  iface?: string | null;
 } = {}): Array<NamedMember> {
   const entries: Array<NamedMember> = [];
   const seen = new Set<string>();
@@ -181,9 +196,10 @@ export function mentionDirectory({
   for (const entry of profiles) {
     if (!entry || typeof entry !== 'object') continue;
     const profile: DirectoryProfile = entry;
-    if (!counts(profile.id)) continue;
-    for (const name of listOf(profile.names)) add(name, String(profile.id));
-    for (const alias of listOf(profile.aliases)) add(objOf(alias).name, String(profile.id));
+    const id = platformIdOf(profile, iface);
+    if (!counts(id)) continue;
+    for (const name of listOf(profile.names)) add(name, String(id));
+    for (const alias of listOf(profile.aliases)) add(objOf(alias).name, String(id));
   }
   return entries;
 }

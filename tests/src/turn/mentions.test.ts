@@ -200,6 +200,17 @@ test('mentionDirectory: every name of the cached members and of the stored profi
   assert.deepEqual(byId('self-id'), []);
 });
 
+test('mentionDirectory: a profile counts by its platform id on the interface of the turn, and not at all on another', () => {
+  // Bug: a linked profile carries its account key, and a post named the member as `<@discord:222>`.
+  const account = (iface: string, platformId: string) => ({ id: `${iface}:${platformId}`, iface, platformId });
+  const accounts = [account('discord', '222'), account('telegram', '333')];
+  const profiles = [
+    { id: 'discord:222', names: ['Bob'], aliases: [], accounts },
+    { id: '333', names: ['Bob T'], aliases: [], accounts },
+  ];
+  assert.deepEqual(mentionDirectory({ profiles, iface: 'discord' }), [{ name: 'Bob', id: '222' }]);
+});
+
 test('mentionDirectory: no sources give an empty directory', () => {
   assert.deepEqual(mentionDirectory({}), []);
 });

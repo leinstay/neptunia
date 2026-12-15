@@ -145,6 +145,19 @@ function namedHandles(text: string, names: ReadonlyMap<string, string>): string 
   );
 }
 
+/**
+ * A post whose handles are resolved, with each name written where a handle belongs as a mention of the one member of
+ * `directory` who carries it (resolveMentions). The directory is built only for a text with such an `@` left.
+ */
+function withNames(
+  post: { text: string; accountIds: Array<string | undefined> },
+  directory: RenderArgs['directory']
+): { text: string; accountIds: Array<string | undefined> } {
+  if (typeof directory !== 'function' || !/(?<!<)@/.test(post.text)) return post;
+  const named = resolveMentions(post.text, [], [], directory());
+  return { text: named.text, accountIds: [...new Set([...post.accountIds, ...named.accountIds])] };
+}
+
 /** The handle of `id` in a request's handle map, as written with `sigil`, or null when the map holds none. */
 function writtenHandle(handles: unknown, id: string, sigil: string): string | null {
   if (!(handles instanceof Map)) return null;
@@ -303,9 +316,9 @@ export function createSends(ctx: SendsContext): Sends {
   /**
    * The persona's `text` as it is posted -- a `<msg>`, or the text of their `message.create` /
    * `message.edit` call: with `handles` (the request's handle -> member id map,
-   * features.mentionHandles on) only an exact `@handle` becomes a mention and no name is ever
-   * matched (src/behavior/handles.ts#resolveHandles; a handle-shaped token the map does not hold
-   * stays text and is logged `turn: unknown handle` with `count`, unless `quiet`); without them
+   * features.mentionHandles on) an exact `@handle` becomes a mention (src/behavior/handles.ts#resolveHandles; a
+   * handle-shaped token the map does not hold stays text and is logged `turn: unknown handle` with `count`, unless
+   * `quiet`), then an `@name` that exactly one member of `directory` carries, on the turn's own interface; without them
    * `@name` resolved over `lines`, then `knownNames`, then the fallback
    * `directory` (a thunk, only called when the text has an `@`; resolveMentions), custom
    * emoji after the mentions (`<@id>` has no `:name:` in it to break), transcript numbers into jump
@@ -357,6 +370,8 @@ export function createSends(ctx: SendsContext): Sends {
       mentioned = resolved;
       if (resolved.unknown > 0 && !quiet)
         log.info('turn: unknown handle', { channel: channel.id, count: resolved.unknown });
+      // The directory's ids are those of the turn's own interface.
+      if (there === refOf(channel).iface) mentioned = withNames(mentioned, directory);
     } else {
       const fallback = typeof directory === 'function' && String(written ?? '').includes('@') ? directory() : [];
       mentioned = resolveMentions(written, lines ?? [], knownNames ?? [], fallback);
