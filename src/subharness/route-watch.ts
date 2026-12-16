@@ -1,14 +1,17 @@
-// The probes of the three parts the persona cannot work without: their core, the analyzer and the memory writer. Each part is
-// probed on the route it runs on now, its key (one minimal request, `checkRole`) or its harness (the vendor's status, then
-// one one-word reply), by `routeProbe` of src/subharness/memory-probe.ts. Each has a watch of its own with the memory
-// probe's timing: at core start, every `memory.probeMinutes` (default 30), and for the memory writer at once after a
-// refused run. A failed probe while they run pauses them with the part's reason, `core-down`, `analyzer-down` or
-// `memory-down`, through the reasoned pause (src/keys/commands.ts#PauseControl), and the part's next passing probe lifts
-// only that pause. When it lifts while another part's last probe failed, they sleep again with that part's reason. A
-// part that does not run passes with no request: an analyzer whose model is switched off, a memory session that is not
-// `apply`. With no `fetch`, as in a core whose model client was injected, a part on the API passes with no request.
-// The route a part takes is the one in force of its chain (`path`); a probe that fails on it moves the chain on
-// (`moveOn`) and probes the next route, so the persona sleeps only when no route of the part answers. The memory probe stays, and the same probe applies to the core and the analyzer.
+// The probes of the three parts the persona cannot work without: their core, the analyzer and the memory writer. Each
+// part is probed on the route it runs on now, its key (one minimal request, `checkRole`) or its harness (the vendor's
+// status, then one one-word reply), by `routeProbe` of src/subharness/memory-probe.ts. Each has a watch of its own
+// with the memory probe's timing: at core start, every `memory.probeMinutes` (default 30), at every tick of the
+// core's timer while the persona sleeps with its reason, and for the memory writer at once after a refused run. A
+// harness probe that reaches its time limit is asked once more before it counts as failed. A failed probe while they
+// run pauses them with the part's reason, `core-down`, `analyzer-down` or `memory-down`, through the reasoned pause
+// (src/keys/commands.ts#PauseControl), and the part's next passing probe lifts only that pause. When it lifts while
+// another part's last probe failed, they sleep again with that part's reason. A part that does not run passes with no
+// request: an analyzer whose model is switched off, a memory session that is not `apply`. With no `fetch`, as in a
+// core whose model client was injected, a part on the API passes with no request. The route a part takes is the one
+// in force of its chain (`path`); a probe that fails on it moves the chain on (`moveOn`) and probes the next route,
+// so the persona sleeps only when no route of the part answers. The memory probe stays, and the same probe applies to
+// the core and the analyzer.
 
 import type { PauseControl } from '../keys/commands.ts';
 import { MEMORY_DOWN, createMemoryWatch, routeProbe } from './memory-probe.ts';
@@ -98,11 +101,16 @@ export function createRouteWatches(deps: RouteWatchDeps): RouteWatches {
       now
     );
   };
+  /** One probe, asked once more when its harness run reached the time limit: one run can hang while the model answers. */
+  const probeRoute = async (role: WatchedRole, now: number): Promise<ProbeResult> => {
+    const result = await probeOnce(role, now);
+    return !result.ok && result.code === 'timeout' ? probeOnce(role, now) : result;
+  };
   /** A probe along the chain: a failed route in force hands over to the next; 8 moves bound a chain that keeps moving. */
   const probe = async (role: WatchedRole, now: number): Promise<ProbeResult> => {
-    let result = await probeOnce(role, now);
+    let result = await probeRoute(role, now);
     for (let moved = 0; !result.ok && moved < 8 && deps.moveOn?.(role, result.code) === true; moved += 1)
-      result = await probeOnce(role, now);
+      result = await probeRoute(role, now);
     return result;
   };
   /** The reason of another part whose last probe failed, for the sleep after one lifted. */

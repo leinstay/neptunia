@@ -29,6 +29,8 @@ function rig(
     models?: Partial<Record<WatchedRole, string | null>>;
     session?: 'apply' | 'off';
     offline?: boolean;
+    /** How many of the first runs of the backend end at the time limit. */
+    hung?: number;
   } = {}
 ) {
   const privateDir = tempDir('nep-route-watch-');
@@ -49,6 +51,8 @@ function rig(
     model: (role) => models[role] ?? null,
     runBackend: (name, _brief, model, effort) => {
       ran.push({ name, model, effort });
+      if (ran.length <= (options.hung ?? 0))
+        return Promise.resolve({ ok: false, text: '', exitCode: null, error: 'timeout' });
       return Promise.resolve({ ok: true, text: 'ok', exitCode: 0 });
     },
     pause,
@@ -110,6 +114,27 @@ test('a core on a harness is probed through that harness with its model, and no 
   assert.deepEqual(ran, [{ name: 'claude', model: 'claude-opus-4-6', effort: 'low' }]);
   assert.equal(asked('core'), 0);
   assert.equal(watches.last('core')?.ok, true);
+});
+
+test('a harness probe that hangs is asked once more, and the persona stays awake when that one answers', async () => {
+  // Catches: one hung request of hundreds putting the persona to sleep though the model answers.
+  const core = { backend: 'claude', model: 'claude-opus-4-6', effort: null } as const;
+  const { privateDir, watches, pause, ran } = rig({ subharness: { core }, session: 'off', hung: 1 });
+  fakeVendor(privateDir, 'claude', { loggedIn: true });
+  await watches.start();
+  assert.equal(ran.length, 2);
+  assert.deepEqual(pause.pauses, []);
+  assert.equal(watches.last('core')?.ok, true);
+});
+
+test('a harness probe that hangs twice puts the persona to sleep', async () => {
+  // Catches: probes asked again without end while the model is away, so the persona never sleeps.
+  const core = { backend: 'claude', model: 'claude-opus-4-6', effort: null } as const;
+  const { privateDir, watches, pause, ran } = rig({ subharness: { core }, session: 'off', hung: 2 });
+  fakeVendor(privateDir, 'claude', { loggedIn: true });
+  await watches.start();
+  assert.equal(ran.length, 2);
+  assert.deepEqual(pause.pauses, [CORE_DOWN]);
 });
 
 test('a core on a harness that is logged out fails its probe with no model run', async () => {

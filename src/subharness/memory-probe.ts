@@ -1,13 +1,14 @@
-// The probe of the persona's memory writer's path and the sleep it decides. One probe is one minimal request on the memory
-// role's key for the direct path (`checkRole`, src/keys/check.ts, the request `keys check memory` sends), or one
-// one-word reply through the backend for the subharness path (src/subharness/memory-path.ts). The subscriptions'
-// five-hour and weekly limits cannot be read, so the probe is the only signal of them. The watch probes at core start,
-// every `memory.probeMinutes` (default 30) and at once after a refused writer run. A failed probe while they run pauses
-// them with the reason `memory-down` through the core's pause (src/keys/commands.ts#PauseControl), the next passing
-// probe resumes them, and neither touches a pause of another reason: the owner's and `no-core-route` stay as they are. A
-// source the vendor's own status command reports logged out fails with no model run. A pass on a subharness path names
-// the controls that path lacks in `gaps`, so a green probe claims no parity with the direct one. `routeProbe` and a
-// watch with its own `reason` serve the core and the analyzer the same way (src/subharness/route-watch.ts).
+// The probe of the persona's memory writer's path and the sleep it decides. One probe is one minimal request on the
+// memory role's key for the direct path (`checkRole`, src/keys/check.ts, the request `keys check memory` sends), or
+// one one-word reply through the backend for the subharness path (src/subharness/memory-path.ts). The subscriptions'
+// five-hour and weekly limits cannot be read, so the probe is the only signal of them. The watch probes at core
+// start, every `memory.probeMinutes` (default 30), at every tick of the core's timer while the persona sleeps with
+// its reason, and at once after a refused writer run. A failed probe while they run pauses them with the reason
+// `memory-down` through the core's pause (src/keys/commands.ts#PauseControl), the next passing probe resumes them,
+// and neither touches a pause of another reason: the owner's and `no-core-route` stay as they are. A source the
+// vendor's own status command reports logged out fails with no model run. A pass on a subharness path names the
+// controls that path lacks in `gaps`, so a green probe claims no parity with the direct one. `routeProbe` and a watch
+// with its own `reason` serve the core and the analyzer the same way (src/subharness/route-watch.ts).
 
 import type { BackendResult } from '../agent-runner/backend.ts';
 import { checkRole } from '../keys/check.ts';
@@ -105,7 +106,10 @@ export type MemoryWatchDeps = {
 export type MemoryWatch = {
   /** The probe at core start. */
   start(): Promise<ProbeResult>;
-  /** The core's timer: probes when `memory.probeMinutes` passed since the last probe of any kind, else resolves null. */
+  /**
+   * The core's timer, once a minute: probes when `memory.probeMinutes` passed since the last probe of any kind or the
+   * persona sleeps with this watch's reason, else resolves null.
+   */
   tick(): Promise<ProbeResult | null>;
   /** After a refused writer run: probes at once, whatever the interval. */
   refused(): Promise<ProbeResult>;
@@ -165,7 +169,8 @@ export function createMemoryWatch(deps: MemoryWatchDeps): MemoryWatch {
   return {
     start: probe,
     tick() {
-      if (deps.now() - lastAt < probeMinutes(deps.config()) * MINUTE_MS) return Promise.resolve(null);
+      const isDue = deps.now() - lastAt >= probeMinutes(deps.config()) * MINUTE_MS;
+      if (!isDue && deps.pause.reason() !== own) return Promise.resolve(null);
       return probe();
     },
     refused: probe,
