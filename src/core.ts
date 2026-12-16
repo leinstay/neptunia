@@ -1875,7 +1875,8 @@ async function buildCore(
   every(60_000, () => metrics.save(), 'metrics.save');
   // Today's per-role usage written to data/usage.json (at most once a minute; nothing new, no write).
   every(60_000, () => usage.save(), 'usage.save');
-  // The probes' interval, `memory.probeMinutes` of the live config, looked at once a minute.
+  // The probes' interval, `memory.probeMinutes` of the live config, looked at once a minute. The same minute is the time
+  // between two probes of a part the persona sleeps for.
   every(60_000, () => watches?.tick(), 'route probes');
   scheduleArchiveDrain();
 

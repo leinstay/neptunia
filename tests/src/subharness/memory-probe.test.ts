@@ -178,6 +178,26 @@ test('ticks probe once per interval', async () => {
   assert.deepEqual(probes, [T0, T0 + 30 * MINUTE, T0 + 60 * MINUTE, T0 + 90 * MINUTE]);
 });
 
+test('while the persona sleeps of a failed probe each tick probes, and the interval counts again once they wake', async () => {
+  // Catches: a model that was away for a minute keeping the persona silent for the whole interval.
+  const { watch, probes, at } = watchRig({ minutes: 30, results: [false, false, true] });
+  await watch.start();
+  for (let minute = 1; minute <= 32; minute += 1) {
+    at(T0 + minute * MINUTE);
+    await watch.tick();
+  }
+  assert.deepEqual(probes, [T0, T0 + MINUTE, T0 + 2 * MINUTE, T0 + 32 * MINUTE]);
+});
+
+test('a failed probe under a pause of another reason waits for the interval', async () => {
+  // Catches: a model run a minute for as long as a pause no probe can lift goes on.
+  const { watch, probes, at } = watchRig({ minutes: 30, results: [false], reason: 'no-core-route' });
+  await watch.start();
+  at(T0 + MINUTE);
+  assert.equal(await watch.tick(), null);
+  assert.deepEqual(probes, [T0]);
+});
+
 test('the interval is read from the live config at each tick', async () => {
   // Catches: the interval cached at start, so a changed setting needs a restart.
   let minutes = 30;
