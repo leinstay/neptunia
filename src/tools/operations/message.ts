@@ -407,7 +407,7 @@ const handlers = perEnv((env) => {
   async function cmdDelete(args: Obj, context: OpContext) {
     assertNotPaused();
     const p = requirePort();
-    const { placeId, messageId, ref } = await target(args, context, 'read', { last: true });
+    const { placeId, messageId, ref } = await target(args, context, 'delete', { last: true });
     return portAnswer('message.delete', await p.delete(ref), `deleted message ${messageId} in ${placeId}`);
   }
 

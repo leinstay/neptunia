@@ -1423,6 +1423,40 @@ test("draw.create on a turn nobody asked (the persona's own initiative): the pic
   assert.equal(run.sends.filter((send) => asRecord(send.attachments)?.length === 1).length, 1);
 });
 
+test('draw.create on a turn with no chat posts the picture in the channel the persona names, on its interface', async () => {
+  const jardin = {
+    id: 'c2',
+    name: 'jardin',
+    root: { id: 'g1' },
+    isTextBased: () => true,
+    isDMBased: () => false,
+    viewable: true,
+    permissionsFor: () => ({ has: () => true }),
+  };
+  const wake = {
+    kind: 'intention_due',
+    items: [{ kind: 'intention_due', reason: 'due', intentionIds: ['i1'], errandId: null }],
+    intentions: [{ id: 'i1', purpose: 'ζωγράφισε κάτι', dueAt: TURN_CORE_TOOLS_NOW - 60_000 }],
+    now: TURN_CORE_TOOLS_NOW,
+    timezone: 'UTC',
+    channels: [],
+  };
+  const run = await drawTurn({
+    answers: [toolAnswer('', [call('draw.create', { people: [], place: '#jardin', text: 'ένας φάρος' })]), '<skip/>'],
+    inner: wake,
+    // An intention with no place: the turn runs in no chat, under no interface.
+    params: { chat: null },
+    neighbours: [jardin],
+    config: { ...DRAW_CONFIG, wakes: { mode: 'live', chatMessages: 2 } },
+    prompts: { ...DRAW_PROMPTS, 'turn/inner': 'Do what the wake says.' },
+  });
+  assert.deepEqual(
+    run.sends.filter((send) => asRecord(send.attachments)?.length).map((send) => send.to),
+    ['c2'],
+    JSON.stringify(calledLogs(run))
+  );
+});
+
 /** The test memory databases opened here; closed when the file is done. */
 const OPENED_MEMORY: Array<{ close: () => Promise<void> }> = [];
 

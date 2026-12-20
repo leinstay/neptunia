@@ -301,7 +301,7 @@ async function turnIn(
 ) {
   const hot = hotWith({
     tools: { loop: { maxSteps: 3, timeBudgetMs: 20000, maxCallsPerStep: 4 } },
-    access: personaGrants(['message.create', 'message.edit', 'draw.create', 'voice.say']),
+    access: personaGrants(['message.create', 'message.edit', 'message.delete', 'draw.create', 'voice.say']),
   });
   Object.assign(hot.prompts, { 'turn/inner': 'Nobody wrote to you; read the wake block.', draw: 'DRAW {{request}}' });
   const store = Object.assign(fakeStore(), {
@@ -562,6 +562,33 @@ test('an edit of a message in a mirror place is refused diary-mirror', async () 
   const { adapter } = core;
   assert.deepEqual(
     adapter.calls.filter((entry) => entry.op === 'edit'),
+    [],
+    'nothing reaches the interface'
+  );
+});
+
+test("a deletion of the persona's last message in a mirror place is refused diary-mirror and deletes nothing", async () => {
+  const core = await root();
+  // A diary entry the mirrors' publisher sent there earlier: the persona's newest message in the place.
+  world().channel({
+    id: MIRROR,
+    name: 'journal',
+    placeId: ROOT,
+    historyMessages: [
+      {
+        ...rawMessage({ id: 'entry-1', authorId: 'self-id', ts: NOW - 60_000, content: 'ημερολόγιο' }),
+        placeId: MIRROR,
+      },
+    ],
+  });
+  const logs = await turnIn(core, {
+    here: 'c1',
+    answers: [toolAnswer('', [call('message.delete', { place: '#journal', message: 'last' })]), '<skip/>'],
+  });
+  assert.deepEqual(calledOf(logs), ['message.delete:denied/diary-mirror']);
+  const { adapter } = core;
+  assert.deepEqual(
+    adapter.calls.filter((entry) => entry.op === 'delete'),
     [],
     'nothing reaches the interface'
   );

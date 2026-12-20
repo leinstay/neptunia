@@ -561,15 +561,17 @@ export function learnedLine(item: Untyped, resolve: (text: unknown) => string): 
  * What an operation does in a chat other than the one it runs in, and the permissions of the persona it needs
  * there (`info.permissions` of the interface's chat info): `send` a message, `reply` to one (send, and read the
  * history the reply points into), `attach` a picture (send with a file), `edit` one of theirs (read the history to find
- * it), `read` the history to find a message (a deletion, a reaction taken back), `react` to one.
+ * it), `delete` one of theirs (read the history to find it), `read` the history to find a message (a reaction taken back),
+ * `react` to one.
  */
 export const CHANNEL_NEEDS: Readonly<
-  Record<'send' | 'reply' | 'attach' | 'edit' | 'read' | 'react', (permissions: Permissions) => boolean>
+  Record<'send' | 'reply' | 'attach' | 'edit' | 'delete' | 'read' | 'react', (permissions: Permissions) => boolean>
 > = Object.freeze({
   send: (permissions) => permissions.send,
   reply: (permissions) => permissions.send && permissions.read,
   attach: (permissions) => permissions.send && permissions.attach,
   edit: (permissions) => permissions.read,
+  delete: (permissions) => permissions.read,
   read: (permissions) => permissions.read,
   react: (permissions) => permissions.react,
 });
@@ -577,8 +579,8 @@ export const CHANNEL_NEEDS: Readonly<
 /** The needs of a post: a closed direct chat refuses them by its own code, every other need by the permission's. */
 const POSTING_NEEDS: ReadonlySet<string> = new Set(['send', 'reply', 'attach']);
 
-/** The needs that write the persona's words into a chat, which a diary mirror's place refuses: a post and an edit. */
-const WRITING_NEEDS: ReadonlySet<string> = new Set([...POSTING_NEEDS, 'edit']);
+/** The needs that change the persona's words in a chat, which a diary mirror's place refuses: a post, an edit and a deletion. */
+const WRITING_NEEDS: ReadonlySet<string> = new Set([...POSTING_NEEDS, 'edit', 'delete']);
 
 /** What posting in another chat reads of the call's context: the place it runs in, and the wake it is made in. */
 export type PostingContext = {
@@ -643,7 +645,7 @@ const closedDirectChat = (info: { kind?: unknown; iface?: unknown } | null, cont
  * is false is a `denied` error (`dm-disabled`), any other refusal a `denied` error (`channel-no-permission`), an `invalid` one with no chat at all; nothing was
  * done. On the persona's own initiative (an inner turn: `context.ownInitiative` with `context.wakeKind`) a post or a reaction is
  * also asked of the wake's envelope (src/tools/access.ts#nestedRefusal, the live config through `context.env.hot`): a
- * `denied` error (`not-allowed`) before anything is done. A post or an edit in the place of a diary mirror
+ * `denied` error (`not-allowed`) before anything is done. A post, an edit or a deletion in the place of a diary mirror
  * (src/memory/db/mirrors.ts#isMirrorPlace, read through `store`) is a `denied` error (`diary-mirror`), the
  * chat the call runs in included, before a wake's hold keeps anything: only the mirrors' publisher writes there. A
  * post the caller writes as a diary entry (`entry`) passes a mirror's place that `chatId` names.
