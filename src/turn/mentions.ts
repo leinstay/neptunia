@@ -8,6 +8,7 @@ import { untaggedNames } from '../behavior/handles.ts';
 import { fill } from '../format.ts';
 import { outsideUrls } from '../memory/mentions.ts';
 import { listOf, objOf } from '../tools/types.ts';
+import { shownName } from './request/text.ts';
 
 /** A member id as the sources give it. */
 type Id = string | number;
@@ -152,7 +153,8 @@ function platformIdOf(profile: DirectoryProfile, iface: string | null): Id | nul
  * every name of every member of the served root the core knows without asking the interface --
  * the member directory (`members`: `{ id, name, bot }` as `membership.changed` reported them, a member's
  * other names too when the record carries them) and the stored profiles (`profiles`: names and aliases,
- * store.listUserProfiles), the profiles' accounts on `iface` only.
+ * store.listUserProfiles), the profiles' accounts on `iface` only. A name with emoji is listed as stored and as a
+ * request shows it (src/turn/request/text.ts#shownName).
  * Never the persona (`selfId`).
  */
 export function mentionDirectory({
@@ -169,12 +171,17 @@ export function mentionDirectory({
   const entries: Array<NamedMember> = [];
   const seen = new Set<string>();
   const self = selfId === null || selfId === undefined ? null : String(selfId);
-  const add = (name: unknown, id: string) => {
-    if (typeof name !== 'string' || !name.trim()) return;
+  const addOne = (name: string, id: string) => {
     const key = `${id}\u0000${name}`;
     if (seen.has(key)) return;
     seen.add(key);
     entries.push({ name, id });
+  };
+  // A request shows a name with its emoji left out unless `context.names.emoji` keeps them, so both spellings count.
+  const add = (name: unknown, id: string) => {
+    if (typeof name !== 'string' || !name.trim()) return;
+    addOne(name, id);
+    addOne(shownName(name), id);
   };
   const cached = [...members].filter(
     (member): member is DirectoryMember => Boolean(member) && typeof member === 'object'

@@ -211,6 +211,12 @@ test('mentionDirectory: a profile counts by its platform id on the interface of 
   assert.deepEqual(mentionDirectory({ profiles, iface: 'discord' }), [{ name: 'Bob', id: '222' }]);
 });
 
+test('mentionDirectory: a member whose name carries emoji is mentioned by the name as a request shows it', () => {
+  // Bug: the request showed the name with its emoji left out, the persona wrote that after `@`, and the post named nobody.
+  const directory = mentionDirectory({ members: [{ id: '111', displayName: '🌸Whammy🌸' }], selfId: 'self-id' });
+  assert.equal(resolveMentions('@Whammy, look', [], [], directory).text, '<@111>, look');
+});
+
 test('mentionDirectory: no sources give an empty directory', () => {
   assert.deepEqual(mentionDirectory({}), []);
 });
