@@ -604,6 +604,27 @@ export function turnOfMessage(
       null;
     if (!turn) return null;
   }
+  return wholeTurn(list, turn);
+}
+
+/** What `findTurn` looks a turn up by: the message it posted, or its own id, and a time inside it. */
+type TurnQuery = { messageId?: string; turnId?: string; at?: number };
+
+/**
+ * The turn `query` names among `records`: the newest record of the turn `turnId`, else the turn that posted
+ * `messageId`, as `turnOfMessage` answers it. Null for none.
+ */
+function queriedTurn(records: Array<StoredRecord>, { messageId, turnId }: TurnQuery): ReturnType<typeof turnOfMessage> {
+  if (!turnId) return turnOfMessage(records, messageId ?? '');
+  const turn = records.filter((record) => record.kind === 'turn' && record.turnId === turnId).at(-1);
+  return turn ? wholeTurn(records, turn) : null;
+}
+
+/** The record `turn` with the start of its attempt, the messages it posted and its calls, from `list`. */
+function wholeTurn(
+  list: Array<StoredRecord>,
+  turn: StoredRecord
+): { turn: object; start: object | null; posted: Array<string>; calls: Array<object> } {
   const starts = list.filter((record) => record.kind === 'turn.start' && record.turnId === turn.turnId);
   const start = starts.find((record) => record.attemptId === turn.attemptId) ?? starts.at(-1) ?? null;
   // The attempt's operations: those its `actions` lists, else every one of the turn.
@@ -743,8 +764,8 @@ export type Journal = {
     query?: { days?: Array<string> }
   ): Promise<{ calls: Array<object>; postedFrom: Array<[string, string]> }>;
   findTurn(
-    placeId: string,
-    query?: { messageId?: string; at?: number }
+    placeId: string | null,
+    query?: TurnQuery
   ): Promise<{ turn: object; start: object | null; posted: Array<string>; calls: Array<object> } | null>;
   dayFile(placeId: string, dateIso: string): string;
   op(
@@ -1077,21 +1098,21 @@ export function createJournal({
    * snowflake's time): searched in the place journal's UTC day of `at` and the next (a turn
    * record is written when the turn ends, maybe after midnight); a turn found without its
    * `turn.start` there (one that started before midnight) has it looked for in the day before.
-   * Null when none posted it. A private journal is not read.
+   * With `turnId` the turn of that id, `at` a time inside it. Null for none. A private journal is not read.
    */
-  async function findTurn(placeId: string, { messageId, at }: { messageId?: string; at?: number } = {}) {
-    const id = typeof messageId === 'string' ? messageId : '';
-    if (!id || typeof at !== 'number' || !isFiniteNumber(at)) return null;
+  async function findTurn(placeId: string | null, query: TurnQuery = {}) {
+    const { at } = query;
+    if ((!query.messageId && !query.turnId) || typeof at !== 'number' || !isFiniteNumber(at)) return null;
     const records: Array<StoredRecord> = [];
     for (const day of [utcDay(at), utcDay(at + DAY_MS)]) {
       for (const record of await read(placeId, { day, n: Number.MAX_SAFE_INTEGER })) {
         if (record.kind === 'turn.start' || record.kind === 'turn' || record.kind === 'action') records.push(record);
       }
     }
-    const found = turnOfMessage(records, id);
+    const found = queriedTurn(records, query);
     if (!found || found.start) return found;
     const before = await read(placeId, { day: utcDay(at - DAY_MS), kind: 'turn.start', n: Number.MAX_SAFE_INTEGER });
-    return turnOfMessage([...before, ...records], id);
+    return queriedTurn([...before, ...records], query);
   }
 
   function op(placeId: string, base: Untyped = {}) {

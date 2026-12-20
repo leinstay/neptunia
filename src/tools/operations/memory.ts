@@ -6,6 +6,7 @@ import { internalContext } from '../../memory/db/scope.ts';
 import type { MemoryDbService } from '../../memory/db/service.ts';
 import { accountOf, personOfMember, placeOfChat, sharedPlaceOf } from '../../memory/addresses.ts';
 import { opensPrivate } from '../../memory/open-private.ts';
+import { entryTurnOfMessage } from '../../memory/db/diary-past.ts';
 import { directChatPlaceIds } from '../../memory/db/places-read.ts';
 import { readAffinityChanges, AFFINITY_CHANGES_DEFAULT } from '../../memory/affinity-changes.ts';
 import type { AffinityChange } from '../../memory/affinity-changes.ts';
@@ -20,6 +21,7 @@ import {
   journalLine,
   turnView,
 } from '../../memory/index.ts';
+import type { Journal } from '../../memory/journal.ts';
 import { JOURNAL_KINDS, MEMORY_SHOW_SECTIONS } from './catalog.ts';
 import { effectiveAffinity } from '../../behavior/private.ts';
 import { log } from '../../log.ts';
@@ -192,6 +194,17 @@ function archiveHolders(store: unknown, placeId: string | null, config: unknown,
 }
 
 /**
+ * The journals the turn that wrote a diary entry is looked for in: the one the call reads, and with
+ * `context.memory.openPrivate` every community's, every direct chat's and the persona's.
+ */
+function entryTurnJournals(store: unknown, placeId: string | null, config: unknown, db: Db): Array<string | null> {
+  if (!opensPrivate(config)) return [placeId];
+  // The tool environment holds the store untyped.
+  const places = store as { topPlaces: () => Array<string> };
+  return [...new Set([placeId, ...places.topPlaces(), ...directChatPlaceIds(db), null])];
+}
+
+/**
  * The journal a message's turn is looked for in: the place's, or with `iface` (`context.memory.openPrivate`) the
  * journal of the chat a link names.
  */
@@ -200,12 +213,52 @@ function turnJournalOf(store: unknown, placeId: string | null, linked: unknown, 
   return typeof linked === 'string' && linked && iface !== null ? sharedPlaceOf(store, { id: linked }, iface) : placeId;
 }
 
+/**
+ * The turn that posted the message `reference` names (an id or a link), whole: the turn is searched in the day the
+ * message was posted, which the interface says (`fetchMessages`). A message that a publication of a diary entry
+ * sent was posted by no turn, and the turn that wrote the entry is shown.
+ */
+async function turnOfMessage(
+  env: Env,
+  placeId: string | null,
+  reference: unknown,
+  context: OpContext
+): Promise<string> {
+  // The tool environment holds its parts untyped.
+  const config = (env.hot as { config: unknown }).config;
+  const store = env.store as unknown;
+  const { reads } = env;
+  const port = env.port as { iface: string } | null | undefined;
+  const journal = env.journal as Pick<Journal, 'findTurn'>;
+  const ref = await messageRefOf(reference, reads);
+  const { messageId } = ref;
+  const chatId = ref.placeId ?? env.chatOf(context);
+  const fetched =
+    chatId !== null && reads && port ? await reads.fetchMessages({ iface: port.iface, chatId }, [messageId]) : null;
+  const at = fetched?.messages.at(0)?.event?.message.at ?? null;
+  const where = turnJournalOf(store, placeId, ref.placeId, opensPrivate(config) ? port?.iface : null);
+  const posted = at === null ? null : await journal.findTurn(where, { messageId, at });
+  if (posted) return turnView(posted);
+  // An admin of the tests runs with no memory database, and such a core holds no entry.
+  const db = (env.memoryDb as MemoryDbService | null | undefined)?.database() ?? null;
+  const entry = db ? entryTurnOfMessage(db, messageId) : null;
+  if (db && entry)
+    for (const holder of entryTurnJournals(store, placeId, config, db)) {
+      const wrote = await journal.findTurn(holder, entry);
+      if (wrote) return turnView(wrote);
+    }
+  const day = at ?? entry?.at;
+  if (day === undefined) throw invalid(`no message ${messageId} to date its turn by`, CODE.UNKNOWN_MESSAGE);
+  throw invalid(
+    `no turn of the persona posted message ${messageId} (searched ${utcDay(day)} and ${utcDay(day + DAY_MS)})`,
+    CODE.NOT_FOUND
+  );
+}
+
 const handlers = perEnv((env) => {
   const {
     hot,
     store,
-    reads,
-    port,
     archive,
     journal,
     assertNotPaused,
@@ -465,41 +518,20 @@ const handlers = perEnv((env) => {
   }
 
   /**
-   * The turn that posted the message `reference` names (an id or a link), whole: the turn is searched in the day the
-   * message was posted, which the interface says (`fetchMessages`).
-   */
-  async function turnOfMessage(placeId: string | null, reference: unknown, context: OpContext): Promise<string> {
-    const ref = await messageRefOf(reference, reads);
-    const { messageId } = ref;
-    const chatId = ref.placeId ?? env.chatOf(context);
-    const fetched =
-      chatId !== null && reads && port ? await reads.fetchMessages({ iface: port.iface, chatId }, [messageId]) : null;
-    const at = fetched?.messages.at(0)?.event?.message.at ?? null;
-    if (at === null) throw invalid(`no message ${messageId} to date its turn by`, CODE.UNKNOWN_MESSAGE);
-    const where = turnJournalOf(store, placeId, ref.placeId, opensPrivate(hot.config) ? port?.iface : null);
-    const found = typeof journal.findTurn === 'function' ? await journal.findTurn(where, { messageId, at }) : null;
-    if (!found)
-      throw invalid(
-        `no turn of the persona posted message ${messageId} (searched ${utcDay(at)} and ${utcDay(at + DAY_MS)})`,
-        CODE.NOT_FOUND
-      );
-    return turnView(found);
-  }
-
-  /**
    * `memory.journal.read [day] [kind] [n] [message]`: the last `n` (1..50, default 20) journal records of
    * one UTC day (default today), of one kind or all, as short lines (src/memory/journal.ts#journalLine).
    * With `message` (`messageId`: an id or a message link; the persona's call gives `#N`, resolved
    * to the id by src/tools/executors.ts#resolveCall) the turn that posted that message instead,
    * whole (journal.findTurn over the message's snowflake time, shown by turnView), the other
-   * options ignored; a message no turn of the place journal posted is `not-found`. With no place: the persona's
+   * options ignored; a message no turn of the place journal posted is `not-found`. A message a mirror's
+   * publication sent names the turn that wrote its entry (entryTurnOfMessage), looked for in entryTurnJournals. With no place: the persona's
    * journal, the turns they ran with none. Read only, so it works while paused.
    */
   async function cmdMemoryJournal(args: Obj, context: OpContext) {
     if (!journal) return 'the journal is not available';
     const placeId = env.resolvedPlaceId(context);
     if (args.messageId !== undefined && args.messageId !== null && args.messageId !== '')
-      return turnOfMessage(placeId, args.messageId, context);
+      return turnOfMessage(env, placeId, args.messageId, context);
     const day = args.day ?? utcDay(Date.now());
     if (typeof day !== 'string' || !JOURNAL_DAY_RE.test(day)) throw invalid('day must be YYYY-MM-DD');
     const wantedKind = args.kind ?? 'all';

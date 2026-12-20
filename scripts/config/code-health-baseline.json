@@ -351,9 +351,6 @@
       },
       "offPeriods": {
         "complexity": 22
-      },
-      "turnOfMessage": {
-        "complexity": 25
       }
     },
     "src/memory/lore.ts": {
@@ -405,7 +402,7 @@
     },
     "src/tools/operations/memory.ts": {
       "<anonymous>": {
-        "function-length": 404
+        "function-length": 381
       },
       "<anonymous>>cmdMemoryShow": {
         "complexity": 22
