@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, describe, test, type TestContext } from 'node:test';
 import { createAdmin } from '../../../../src/admin.ts';
+import { createDiaryCalls } from '../../../../src/behavior/diary-calls.ts';
+import { createMirrors } from '../../../../src/behavior/mirror.ts';
 import { accountOf, placeOfRoot } from '../../../../src/memory/addresses.ts';
 import { createAppendStore } from '../../../../src/memory/append-store.ts';
 import { archiveEntry, createArchive } from '../../../../src/memory/archive.ts';
@@ -22,8 +24,10 @@ import { createOpsEnv } from '../../../../src/tools/operations/env.ts';
 import { runOp } from '../../../../src/tools/operations/index.ts';
 import { skillRegistry } from '../../../../src/tools/registry.ts';
 import type { Untyped } from '../../../../src/tools/types.ts';
+import { createFakeAdapter } from '../../../../scripts/lib/fake.ts';
 import { makeAdmin, makeHot, makeRoot } from '../../../fixtures/admin-rig.ts';
 import { makeStore } from '../../../fixtures/admin-store.ts';
+import { seedMirror } from '../../../fixtures/diary-mirror.ts';
 import { present, wrongly } from '../../../fixtures/loose-types.ts';
 import {
   addAccount,
@@ -564,7 +568,7 @@ async function memoryWithCommunity({ openPrivate = false } = {}) {
     await mem.close();
     fs.rmSync(mem.dataDir, { recursive: true, force: true });
   };
-  return { admin, store, archive, journal, place, close, db: mem.memoryDb.database() };
+  return { admin, store, archive, journal, place, close, db: mem.memoryDb.database(), memory: mem };
 }
 
 /** One archived detail whose text carries `marker`, filed with `scope`. */
@@ -592,6 +596,57 @@ test('memory.journal.read in a turn with no place reads the persona journal and 
     await close();
   }
 });
+
+for (const openPrivate of [true, false])
+  test(`memory.journal.read by a message of a mirror ${openPrivate ? 'shows' : 'misses'} the turn with no place that wrote its entry, with openPrivate ${openPrivate}`, async () => {
+    // Bug: the publisher sends an entry when its turn has closed, so no record of the turn names the message, and the
+    // read answered that no message dates the turn. Closed, a place reads none of the persona's journal.
+    const { admin, journal, store, place, memory, close } = await memoryWithCommunity({ openPrivate });
+    try {
+      const port = createFakeAdapter({ iface: 'fake', selfId: 'self-id', now: () => NO_PLACE_AT });
+      const mirror = seedMirror(memory.memoryDb, { iface: 'fake', chatId: 'd1', at: NO_PLACE_AT - 60_000 });
+      const mirrors = createMirrors({
+        memoryDb: memory.memoryDb,
+        port: () => port,
+        now: () => NO_PLACE_AT,
+        dataDir: memory.dataDir,
+      });
+      const calls = createDiaryCalls({
+        store,
+        mirrors,
+        config: () => ({ diary: { set: { maxMessageBytes: 8_000_000 } } }),
+        now: () => NO_PLACE_AT,
+        newId: () => 'diary:test-1',
+      });
+      const started = journal.start(PERSONA_ID, { mode: 'inner' });
+      await calls.add({
+        turnId: started.turnId,
+        key: `${started.turnId}:0`,
+        place: { placeId: mirror.placeId, iface: 'fake', chatId: 'd1', name: 'd1' },
+        text: 'δοκιμή',
+        files: [],
+        replyTo: null,
+      });
+      await journal.turn(PERSONA_ID, {
+        turnId: started.turnId,
+        attemptId: started.attemptId,
+        startedAt: started.startedAt,
+        mode: 'inner',
+        outcome: 'silent',
+        think: 'marker-think-kyma',
+      });
+      await calls.closeTurn(started.turnId);
+      const sent = port.messagesIn('d1').at(0);
+      assert.ok(sent, 'the publisher sent the entry');
+
+      const read = admin.run('memory.journal.read', { messageId: sent.ref.messageId }, { placeId: place });
+
+      if (openPrivate) assert.ok(String(await read).includes('marker-think-kyma'));
+      else await assert.rejects(read, { code: 'not-found' });
+    } finally {
+      await close();
+    }
+  });
 
 test('memory.archive.read in a turn with no place lists the persona and community archives, never a private entry', async () => {
   // Catches: the read refused with no place, a community archive left unread, or a private entry of a direct chat shown.

@@ -1,5 +1,6 @@
 // The persona's past entries, read for a request (`readDiary`): the newest entries of their diary a context may
-// read, from the `diary` table and the marks of each entry's first picture.
+// read, from the `diary` table and the marks of each entry's first picture. And the turn that wrote the entry a
+// message of a mirror was sent for (`entryTurnOfMessage`).
 
 import { marksOf } from './media-store.ts';
 import type { MediaMarks } from './media-store.ts';
@@ -60,6 +61,24 @@ export function readDiary(
       ...firstPictureMarks(db, text(row.id)),
     };
   });
+}
+
+/**
+ * The turn that wrote the entry a publication sent as the message `messageId`, with the time the entry began, which
+ * lies inside that turn. Null when no publication of an entry names the message or the entry's record names no turn.
+ */
+export function entryTurnOfMessage(connection: unknown, messageId: string): { turnId: string; at: number } | null {
+  const db = connection as Db; // a node:sqlite connection; the query below reads it
+  const row = db
+    .prepare(
+      `SELECT d.at_ms AS at, json_extract(d.extra, '$.turnId') AS turnId
+         FROM publications x JOIN diary d ON d.id = x.row_id, json_each(x.receipts) r
+        WHERE x.row_kind = 'diary' AND json_extract(r.value, '$.kind') IS NOT 'attachment'
+          AND json_extract(r.value, '$.key') = ? LIMIT 1`
+    )
+    .get(messageId);
+  const turnId = text(row?.turnId);
+  return turnId ? { turnId, at: Number(row?.at) || 0 } : null;
 }
 
 /** The marks of an entry's first picture (media-store.ts#marksOf), or none. */
