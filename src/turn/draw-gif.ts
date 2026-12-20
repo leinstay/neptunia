@@ -26,7 +26,7 @@ import type { GifForm } from '../media/gif-post.ts';
 import type { ChatInfo, ChatRef, MessageRef } from '../protocol/adapter.ts';
 import { CODE } from '../tools/codes.ts';
 import { refusalStatus } from '../tools/executors.ts';
-import { messageRefOf, postingChat } from '../tools/operations/shared.ts';
+import { messageRefOf, postingRef } from '../tools/operations/shared.ts';
 import { NO_OP, closeResult, portError, postedOf } from './journal.ts';
 import type { JournalOp, PortResult } from './journal.ts';
 import { sendArgs, withLink } from './targets.ts';
@@ -278,7 +278,7 @@ export function createDrawGif(ctx: DrawGifContext): DrawGif {
    * the picture through makePicture, the scene verbatim, with the local time, then one upload through the port. It
    * posts where `message.create` would: the channel they name, else the replied message's (a link names it; a channel
    * and a reply that disagree are refused `unknown-message`), else this one, checked before anything is generated, on
-   * `model` (the core model's id when its route moved it, else null) (src/tools/operations/shared.ts#postingChat,
+   * `model` (the core model's id when its route moved it, else null) (src/tools/operations/shared.ts#postingRef,
    * `attach`). A reply quotes the message in that channel. The picture is charged to the asking member's rail when the
    * turn was asked (askedFor), to nobody's otherwise. Every failure is a result they read, never a limit notice: an
    * image cap is `image-cap-daily` or `image-cap-user-daily`, a generation failure `image-moderation`, `image-timeout`
@@ -336,7 +336,8 @@ export function createDrawGif(ctx: DrawGifContext): DrawGif {
         return failed(refusalStatus(CODE.LOOP_CAP), CODE.LOOP_CAP, { reason: 'extra-call' });
     }
     try {
-      let chatId = String(channel.id);
+      const here = chatOf(channel);
+      let to = here;
       let replyId: string | null = null;
       if (!staging) {
         // A turn that quotes no chat line (a follow-up, an overheard line, a later part of a split message) posts its picture plain.
@@ -344,10 +345,11 @@ export function createDrawGif(ctx: DrawGifContext): DrawGif {
         // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the model's argument may be any JSON value, read as text
         const given = args?.placeId ? String(args.placeId) : null;
         if (given && reply?.placeId && given !== reply.placeId) return failed('invalid', CODE.UNKNOWN_MESSAGE);
-        chatId = await postingChat({
+        // A turn that runs in no chat has no interface of its own: a channel it names is one of the turn's port.
+        to = await postingRef({
           reads: ifaceReads,
           store,
-          iface: channel.iface,
+          iface: here.iface,
           chatId: given ?? reply?.placeId ?? null,
           context: { placeId: placeOfChat(store, channel), publicationBoundary },
           need: 'attach',
@@ -356,7 +358,7 @@ export function createDrawGif(ctx: DrawGifContext): DrawGif {
         });
         replyId = reply?.messageId ?? null;
         // The current channel: where no file can be posted nothing is generated (or paid for).
-        if (chatId === String(channel.id) && !channel.permissions.attach)
+        if (to.iface === here.iface && to.chatId === here.chatId && !channel.permissions.attach)
           return failed('failed', CODE.CHANNEL_NO_PERMISSION);
       }
       // Nothing is paid for a picture its publication may not have.
@@ -407,10 +409,9 @@ export function createDrawGif(ctx: DrawGifContext): DrawGif {
       const after = checkEffect('message.create', sendArgs({ media: name, replyId }), { channel, trigger });
       // A refusal carries its gateway code.
       if (!after.ok) return failed(refusalStatus(after.code!), after.code, { reason: after.reason });
-      const target = chatId === String(channel.id) ? channel : { id: chatId };
-      const result = await port.send(chatOf(target), {
+      const result = await port.send(to, {
         attachments: [{ name, data: picture.buffer, contentType: picture.mediaType }],
-        ...(replyId ? { replyTo: messageOf(target, replyId) } : {}),
+        ...(replyId ? { replyTo: { ...to, messageId: replyId } } : {}),
       });
       if (result?.status !== 'ok') {
         log.warn('turn: draw error', { channel: channel.id, error: portError(result) });
@@ -428,7 +429,7 @@ export function createDrawGif(ctx: DrawGifContext): DrawGif {
         bytes: picture.buffer?.length ?? 0,
       });
       const seen = await seenData({
-        placeId: placeOfChat(store, { iface: channel.iface, ...target }),
+        placeId: placeOfChat(store, { iface: to.iface, id: to.chatId }),
         ...postedFile(result),
         ...(picture.buffer ? { buffer: picture.buffer } : {}),
         mediaType: picture.mediaType,
