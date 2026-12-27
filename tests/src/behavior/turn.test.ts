@@ -4731,25 +4731,37 @@ test('a cancelled internal turn cannot leave its read context on a subsequent or
   }
 });
 
-/** The snapshots the memory prefetch of one private turn got with no partner, `context.memory.openPrivate` at `open`. */
-async function partnerlessPrefetch(open: boolean): Promise<Array<unknown>> {
+/**
+ * What the memory prefetch of one private turn got: `context.memory.openPrivate` at `open`, `private.likeServer` at
+ * `likeServer`, the persona in `roots` and the partner a member of `memberOf` alone.
+ */
+async function privatePrefetch({
+  open,
+  likeServer,
+  roots = ['g1'],
+  memberOf = 'g1',
+}: {
+  open: boolean;
+  likeServer: boolean;
+  roots?: Array<string>;
+  memberOf?: string;
+}): Promise<Array<{ snapshot: unknown; partnerId: unknown }>> {
   const { issueContext } = await import('../../../src/memory/db/scope.ts');
-  const snapshots: Array<unknown> = [];
+  const loads: Array<{ snapshot: unknown; partnerId: unknown }> = [];
   const hot = paceHot();
   const recall = {
     available: () => true,
     prefetch: (args: Record<string, unknown>) => {
-      snapshots.push(args.snapshot);
+      loads.push({ snapshot: args.snapshot, partnerId: args.partnerId });
       return Promise.resolve({ status: 'ok', excerpts: [], ms: 0 });
     },
   };
   useIface('cli');
   try {
     freshWorld();
-    world().member('g1', { id: 'other', name: 'Other' });
+    world().member(memberOf, { id: 'other', name: 'Other' });
     hot.config.bot = { timezone: 'UTC', placeId: 'g1' };
-    // With likeServer off the turn has no partner, so only the switch serves the root.
-    hot.config.private = { enabled: true, likeServer: false, minAffinity: 0 };
+    hot.config.private = { enabled: true, likeServer, minAffinity: 0 };
     hot.config.context = { ...hot.config.context, memory: { openPrivate: open } };
     const raw = rawMessage({ id: 'partnerless', authorId: 'other', content: 'find the rabbit chat we had' });
     const channel = fakeTurnChannel({
@@ -4763,7 +4775,7 @@ async function partnerlessPrefetch(open: boolean): Promise<Array<unknown>> {
       discord: DISCORD,
       createPort: createDiscordAdapter,
       hot,
-      store: fakeStore(),
+      store: { ...fakeStore(), topPlaces: () => roots },
       llm: fakeLlm('<msg>ok</msg>'),
       calibrator: identityCalibrator(),
       client: fakeClient(),
@@ -4778,16 +4790,26 @@ async function partnerlessPrefetch(open: boolean): Promise<Array<unknown>> {
   } finally {
     useIface('discord');
   }
-  return snapshots;
+  return loads;
 }
 
 test('a private turn with no partner is served the root and its snapshot only with context.memory.openPrivate on', async () => {
   // Bug: the switch opens the persona's memory, but a private chat with no partner still gets no served place, so its
-  // memory prefetch never runs.
-  const on = await partnerlessPrefetch(true);
+  // memory prefetch never runs. With likeServer off the turn has no partner, so only the switch serves the root.
+  const on = await privatePrefetch({ open: true, likeServer: false });
   assert.equal(on.length, 1);
-  assert.notEqual(on[0], null);
-  assert.deepEqual(await partnerlessPrefetch(false), []);
+  assert.notEqual(on[0]?.snapshot, null);
+  assert.deepEqual(await privatePrefetch({ open: false, likeServer: false }), []);
+});
+
+test('a private turn works on behalf of a partner who is a member of any root the persona is in', async () => {
+  // Bug: with two roots the partner was looked up in the direct chat itself, so every private turn had no partner and
+  // refused memory.search and conversation.read.
+  const loads = await privatePrefetch({ open: false, likeServer: true, roots: ['g1', 'g2'], memberOf: 'g2' });
+  assert.deepEqual(
+    loads.map((load) => load.partnerId),
+    ['other']
+  );
 });
 
 // The owner of these configs: `bot.ownerPerson` and the accounts bound to it (tests/fixtures/owner-accounts.ts).

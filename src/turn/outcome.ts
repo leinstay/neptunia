@@ -254,7 +254,7 @@ export function createOutcome(ctx: OutcomeContext): Outcome {
    *   (`diary.entry`) the mirrors publish (src/behavior/mirror.ts).
    *
    * A private chat (`channel` without a place) works like a server turn on behalf of its partner
-   * (the trigger's author, fetched as a member of the served place: privatePartner) with
+   * (the trigger's author, fetched as a member of a served root: privatePartner) with
    * features.privateLikeServer on (a missing key counts as on): the explicit `<#id>` mentions and
    * the route hook's ids are pulled from the served place when the partner has View Channel on
    * them (checkPull), and the search classifier may ask for the server search (recall), its hits

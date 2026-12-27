@@ -105,7 +105,7 @@ export async function setupRequest(
   ctx: PhaseContext,
   params: PhaseParams,
   draft: Draft,
-  turn: Pick<Opened, 'channel' | 'placeId' | 'reading' | 'libraryPlace' | 'isDm' | 'prepStep' | 'life'>
+  turn: Pick<Opened, 'channel' | 'placeId' | 'reading' | 'isDm' | 'prepStep' | 'life'>
 ): Promise<Ended | Setup> {
   const {
     hot,
@@ -128,7 +128,7 @@ export async function setupRequest(
   } = ctx;
   const { mode, trigger = null, triggerKind = null, part = null, reuseHistory = null } = params;
   const diaryParams = params.diary ?? null;
-  const { channel, placeId, reading, libraryPlace, isDm, prepStep, life } = turn;
+  const { channel, placeId, reading, isDm, prepStep, life } = turn;
   const config = hot.config;
   const memoryOn = true;
   const selfId = selfIdOf();
@@ -184,12 +184,14 @@ export async function setupRequest(
   const answersTask = triggerKind === 'errand';
   // The persona calls their own tools in the turn, so no search classifier runs before their reply.
 
-  // A private chat's partner as a place member (private.likeServer), fetched beside
-  // the history; null on a server turn, with the switch off or when the fetch fails.
+  // The roots the turn is served from: every one it reads, else its own place.
+  const roots = reading.length > 0 ? reading : [placeId];
+  // A private chat's partner as a member of one of them (private.likeServer), fetched beside
+  // the history; null on a server turn, with the switch off or when no root holds them.
   const partnerPending = isDm
     ? privatePartner({
         iface: channel.iface,
-        placeId: libraryPlace,
+        roots,
         accountId: trigger?.authorId ?? channel.partnerId ?? null,
         config,
       })
@@ -208,11 +210,7 @@ export async function setupRequest(
   // view of its channels decides which of them a read may name.
   const cliOwner = isCliOwner(channel.iface, partnerId);
   const partnerHint = cliOwner ? ctx.ownerAccount(reading[0] ?? placeId) : partnerId;
-  const snapshotPending = takeSnapshotOf(
-    ifaceReads,
-    reading.length > 0 ? reading : [placeId],
-    partnerHint ? [String(partnerHint)] : []
-  );
+  const snapshotPending = takeSnapshotOf(ifaceReads, roots, partnerHint ? [String(partnerHint)] : []);
   const emojiPending = refreshEmojiIfOn(emoji, isDm || placeId === PERSONA_ID ? null : placeId);
   const historyStartedAt = clock();
   const snapshot = await beforeBar(snapshotPending);

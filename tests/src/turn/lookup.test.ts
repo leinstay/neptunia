@@ -175,10 +175,10 @@ test('the command line chat fetches no partner from the root', async () => {
       throw new Error('no links here');
     },
   });
-  const partner = await lookup.privatePartner({ iface: 'cli', placeId: 'g1', accountId: 'owner', config: {} });
+  const partner = await lookup.privatePartner({ iface: 'cli', roots: ['g1'], accountId: 'owner', config: {} });
   assert.equal(partner, null);
   assert.deepEqual(asked, []);
-  await lookup.privatePartner({ iface: 'discord', placeId: 'g1', accountId: 'u1', config: {} });
+  await lookup.privatePartner({ iface: 'discord', roots: ['g1'], accountId: 'u1', config: {} });
   assert.equal(asked.length, 1);
 });
 

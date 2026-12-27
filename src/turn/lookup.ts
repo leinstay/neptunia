@@ -131,7 +131,7 @@ export type Lookup = {
   turnDirectory: (args: { placeId: string; memoryOn: boolean }) => () => ReturnType<typeof mentionDirectory>;
   privatePartner: (args: {
     iface: string | undefined;
-    placeId: string;
+    roots: ReadonlyArray<string>;
     accountId: string | null | undefined;
     config: LookupConfig;
   }) => Promise<MemberInfo | null>;
@@ -305,23 +305,25 @@ export function createLookup(ctx: LookupContext): Lookup {
   }
 
   /**
-   * A private chat's partner as a member of the served root (`memberInfo`), for a private chat that works
-   * like a server turn on their behalf: features.privateLikeServer (read from `config`, the turn's live
+   * A private chat's partner as a member of the first of `roots` that holds them (`memberInfo`), for a private chat
+   * that works like a server turn on their behalf: features.privateLikeServer (read from `config`, the turn's live
    * config; a missing key counts as on, only false turns it off). Null with the switch off, without a user id or in
    * the owner's chat.
-   * A read the interface does not answer, an error answer and a user who is no member (the member left) are null
-   * and log `turn: partner failed`. Never rejects.
+   * A partner no root answers for (a read that failed, a member who left) is null and logs `turn: partner failed`.
+   * Never rejects.
    */
   async function privatePartner({
     iface,
-    placeId,
+    roots,
     accountId,
     config,
   }: Parameters<Lookup['privatePartner']>[0]): Promise<MemberInfo | null> {
     if (config.private?.likeServer === false || !accountId || isCliOwner(iface, accountId)) return null;
-    const found = await ifaceReads.memberInfo({ placeId, accountId: String(accountId) });
-    if (found?.member) return found.member;
-    log.warn('turn: partner failed', { placeId, accountId });
+    for (const placeId of roots) {
+      const found = await ifaceReads.memberInfo({ placeId, accountId: String(accountId) });
+      if (found?.member) return found.member;
+    }
+    log.warn('turn: partner failed', { roots: roots.length, accountId });
     return null;
   }
 
