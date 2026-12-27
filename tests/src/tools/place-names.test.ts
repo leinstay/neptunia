@@ -231,12 +231,19 @@ for (const [skill, extra] of READ_SKILLS) {
   });
 }
 
-// The write path names channels by `chats`, whatever the persona may read.
+// The write path names channels by `chats` first, whatever the persona may read.
 test('message.create still resolves a destination from the chats of the view, not the places to read', () => {
   const view = { skills: skillRegistry(), places: [], chats: [{ id: '9999', name: 'staff room' }] };
   const resolved = resolveCall({ skill: 'message.create', args: { text: 'hello', place: 'staff room' } }, view);
   assert.equal(resolved.ok, true);
   assert.equal('args' in resolved ? resolved.args.place : null, '9999');
+});
+
+test('message.create in a private chat resolves a channel the interface lists and the memory holds no row of', () => {
+  // Bug: a private chat lists no `chats`, so a channel with no line yet was refused as unknown.
+  const view = { skills: skillRegistry(), places: PLACES, chats: [], placesNamed: () => [] };
+  const resolved = resolveCall({ skill: 'message.create', args: { text: 'hello', place: 'garden notes' } }, view);
+  assert.equal('args' in resolved ? resolved.args.place : null, '1001');
 });
 
 const THINK = '<think>STEP 4. So: do it.</think>';

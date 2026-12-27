@@ -53,7 +53,10 @@ export type CallView = {
   currentChatId?: string;
   skills?: SkillMap;
   chats?: ReadonlyArray<{ id: unknown; name?: unknown }>;
-  /** The places a read call may name (src/behavior/readable-places.ts); without it a read names `chats`. */
+  /**
+   * The places a read call may name (src/behavior/readable-places.ts), and any other call after `chats` and the name
+   * index; without it a read names `chats`.
+   */
   places?: ReadonlyArray<PlaceCandidate>;
   /** The stemmer a place name is compared with, when one is loaded. */
   stem?: ((word: string) => string) | null;
@@ -348,6 +351,12 @@ function indexedOf(given: string, view: CallView | undefined): PlaceMatch | null
   return match.kind === 'none' ? null : match;
 }
 
+/** The place `given` names among the places the persona may read (`view.places`), or null when it names none of them. */
+function listedOf(given: string, view: CallView | undefined): PlaceMatch | null {
+  const match = matchPlace(given, view?.places ?? [], view?.stem ? { stem: view.stem } : {});
+  return match.kind === 'none' ? null : match;
+}
+
 /**
  * The places the memory graph ranks for `given`, as choices with the handle each has in this call view (the request's
  * or a widened one, by place id or by the native id of a chat of the turn); null when the view reads no graph or the
@@ -387,7 +396,9 @@ function placeOf(given: string, option: string, view: CallView, misses: Set<stri
 /**
  * The place a `place` option names: a place id of any interface for the calls that take one, among the places the persona may
  * read for the read skills, else among the chats of the view, then in the name index of the memory, which
- * holds the places of every interface by their stored names and aliases, and last by the memory graph (graphFoundOf).
+ * holds the places of every interface by their stored names and aliases, then among the places the persona may read (a
+ * private chat lists no other channel as a chat, and a channel with no line has no row), and last by the memory graph
+ * (graphFoundOf).
  */
 function channelOf(
   skill: string,
@@ -404,9 +415,9 @@ function channelOf(
   const id = chatIdOf(given, view?.chats, view?.channelHandles);
   if (id === 'ambiguous') return refused(CODE.TARGET_AMBIGUOUS, 'chat');
   if (id) return { id };
-  const indexed = indexedOf(given, view) ?? graphFoundOf(given, view, misses);
-  if (indexed === null) return refused(CODE.INVALID_ARGS, `args.${option}:unknown-channel`);
-  return indexed.kind === 'one' ? { id: indexed.id } : placeRefusal(indexed, given, option);
+  const match = indexedOf(given, view) ?? listedOf(given, view) ?? graphFoundOf(given, view, misses);
+  if (match === null) return refused(CODE.INVALID_ARGS, `args.${option}:unknown-channel`);
+  return match.kind === 'one' ? { id: match.id } : placeRefusal(match, given, option);
 }
 
 /** The transcript number of `#N` / `N` (six digits at most: never a platform id), else null. */
